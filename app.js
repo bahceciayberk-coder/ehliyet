@@ -68,26 +68,38 @@ function voiceFor(lang) {
 }
 function say(parts) {
   if (!S.voice || !("speechSynthesis" in window)) return;
-  try {
-    speechSynthesis.cancel();
+  const run = () => {
     for (const p of parts) {
       const u = new SpeechSynthesisUtterance(p.text);
       u.lang = { tr: "tr-TR", en: "en-US", pl: "pl-PL" }[p.lang];
       const v = voiceFor(p.lang); if (v) u.voice = v;
       u.rate = S.rate;
+      u.onstart = () => { audioUnlocked = true; };
       speechSynthesis.speak(u);
     }
+  };
+  try {
+    // iPhone (Safari) hatası: cancel()'dan hemen sonra speak() çağrılırsa ses hiç çıkmaz.
+    // Bu yüzden sadece konuşma varsa susturup kısa bir ara veriyoruz; yoksa hemen konuşuyoruz.
+    if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); setTimeout(run, 120); }
+    else run();
+    if (speechSynthesis.paused) speechSynthesis.resume();
   } catch (e) {}
 }
-// iOS'ta ses ancak bir dokunuştan sonra açılır; ilk dokunuşta sessizce açıyoruz.
+// iOS'ta ses ancak bir dokunuşun içinde başlatılmış bir konuşmadan sonra açılır.
+// Ses gerçekten bir kez çalana kadar her dokunuşta sessiz bir konuşmayla kilidi açmayı deniyoruz.
 let audioUnlocked = false;
 function unlockAudio() {
   if (audioUnlocked || !("speechSynthesis" in window)) return;
-  audioUnlocked = true;
-  try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
+  try {
+    if (speechSynthesis.speaking || speechSynthesis.pending) return;
+    const u = new SpeechSynthesisUtterance("\u00a0"); u.volume = 0; u.rate = 2; u.lang = "tr-TR";
+    u.onstart = u.onend = () => { audioUnlocked = true; };
+    speechSynthesis.speak(u);
+  } catch (e) {}
 }
-document.addEventListener("touchend", unlockAudio, { once: true, passive: true });
-document.addEventListener("click", unlockAudio, { once: true });
+// "click" belgeye en son ulaşır: dokunuş zaten bir cevap söylettiyse kilit onunla açılır, bu boşa çıkar.
+document.addEventListener("click", unlockAudio);
 
 // Cevabın sesli söylenişi (hepsi Türkçe sesle): Evet/Hayır sorularında "Yes" / "No",
 // A/B/C sorularında "Cevap A" (şıkkın metni okunmaz).
@@ -100,8 +112,7 @@ function renderVoiceInfo() {
   const box = document.getElementById("voiceInfo");
   if (!box) return;
   const v = voiceFor("tr");
-  // Cihazın sesi hangisi olursa olsun (Tolga, Yelda…) uygulamada "Ayberk" adıyla gösterilir.
-  if (v) { box.className = "hint"; box.textContent = "Kullanılan Türkçe ses: Ayberk"; return; }
+  if (v) { box.className = "hint"; box.textContent = "Kullanılan Türkçe ses: " + v.name.replace(/^Microsoft\s+/, "").replace(/\s+-.*$/, ""); return; }
   box.className = "hint warnbox";
   box.innerHTML = "<b>Bu cihazda Türkçe ses yüklü değil</b>, cevaplar başka dilin sesiyle okunur. Yüklemek için:<br>" +
     "• <b>iPhone:</b> Ayarlar › Erişilebilirlik › Seslendirilen İçerik › Sesler › Türkçe › bir ses indir (ör. Yelda).<br>" +
