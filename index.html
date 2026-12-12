@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ehliyet B">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<title>Ehliyet B</title>
+</head>
+<body>
+<header id="top">
+  <h1 id="title">Çalış</h1>
+  <span id="topInfo"></span>
+</header>
+
+<main>
+  <!-- ÇALIŞ -->
+  <section id="view-study" class="view">
+    <div class="filters">
+      <select id="fFilter" aria-label="Filtre">
+        <option value="all">Tüm sorular</option>
+        <option value="B">Temel (Evet/Hayır)</option>
+        <option value="S">Uzmanlık (A/B/C)</option>
+        <option value="new">Görmediklerim</option>
+        <option value="wrong">Yanlış yaptıklarım</option>
+        <option value="fav">Yıldızlılar</option>
+        <option value="video">Videolu</option>
+        <option value="photo">Fotoğraflı</option>
+        <option value="nomedia">Görselsiz</option>
+        <option value="rev">Doğrulamadaki sorular</option>
+      </select>
+      <button id="fOrder" class="chip">Sıralı</button>
+    </div>
+    <input id="fSearch" type="search" placeholder="Soru ara veya numara yaz…" enterkeyhint="search" autocomplete="off">
+    <div id="studyMeta" class="meta"></div>
+    <div id="studyCard"></div>
+    <div class="bottombar">
+      <button id="prevBtn" class="navbtn" aria-label="Önceki">‹</button>
+      <button id="revealBtn" class="primary">Cevabı göster</button>
+      <button id="nextBtn" class="navbtn" aria-label="Sonraki">›</button>
+    </div>
+  </section>
+
+  <!-- TARA -->
+  <section id="view-scan" class="view" hidden>
+    <div class="stage">
+      <video id="cam" playsinline muted autoplay></video>
+      <div id="bigAnswer">–</div>
+      <pre id="ocrText" hidden></pre>
+      <div id="camHint">Kamerayı sorunun yazısına tut.<br>Soruyu tanıyınca cevabı sesli söyler.</div>
+      <div id="roiBox" hidden></div>
+      <div id="roiHint">Okunacak alanı fareyle (telefonda parmakla) çerçevele:<br>sorunun sol üstünden basılı tutup sağ altına sürükle.</div>
+      <div id="roiTools" hidden>
+        <button id="roiBtn">▢ Alan seç</button>
+        <button id="roiClear" hidden>✕ Tüm görüntü</button>
+      </div>
+    </div>
+    <div id="scanStatus" class="meta">Kamerayı aç ya da bilgisayardaysan ekranı paylaş.</div>
+    <div id="scanResult"></div>
+    <div class="bottombar">
+      <button id="scanBtn" class="primary">Kamerayı aç</button>
+      <button id="screenBtn" hidden>Ekranı paylaş</button>
+      <button id="repeatBtn">Tekrar söyle</button>
+    </div>
+  </section>
+
+  <!-- SINAV -->
+  <section id="view-exam" class="view" hidden>
+    <div id="examBox"></div>
+  </section>
+
+  <!-- AYARLAR -->
+  <section id="view-settings" class="view" hidden>
+    <div class="group">
+      <h2>Ses</h2>
+      <label class="row"><span>Cevabı sesli söyle</span><input type="checkbox" id="sVoice"></label>
+      <p class="hint">Evet/Hayır sorularında "Yes" ya da "No", A/B/C sorularında "Cevap A" der.</p>
+      <p class="hint" id="voiceInfo"></p>
+      <label class="row col"><span>Konuşma hızı <b id="sRateVal"></b></span><input type="range" id="sRate" min="0.6" max="1.6" step="0.1"></label>
+      <button id="testVoice" class="wide">Sesi dene</button>
+    </div>
+    <div class="group">
+      <h2>Çalışma</h2>
+      <label class="row"><span>Lehçe orijinal soruyu da göster</span><input type="checkbox" id="sPL"></label>
+      <label class="row"><span>Doğru bilince sonraki soruya geç</span><input type="checkbox" id="sAuto"></label>
+      <label class="row"><span>Deneme sınavına doğrulamadaki soruları da kat</span><input type="checkbox" id="sExamRev"></label>
+    </div>
+    <div class="group">
+      <h2>Kamera ile tarama</h2>
+      <label class="row"><span>Okunacak dil</span>
+        <select id="sOcr"><option value="eng">İngilizce</option><option value="pol">Lehçe</option><option value="eng+pol">İkisi (yavaş)</option></select></label>
+      <label class="row col"><span>Eşleşme eşiği <b id="sThVal"></b></span><input type="range" id="sTh" min="30" max="85" step="5"></label>
+      <p class="hint">Hiç cevap vermiyorsa eşiği düşür, yanlış soruyla eşleşiyorsa yükselt.</p>
+      <label class="row"><span>Okunan yazıyı ekranda göster</span><input type="checkbox" id="sDebug"></label>
+    </div>
+    <div class="group">
+      <h2>İnternetsiz kullanım</h2>
+      <p class="hint" id="offInfo">Açtığın fotoğraf ve videolar telefona kaydedilir. Hepsini şimdi indirmek için (Wi-Fi önerilir):</p>
+      <button id="dlAll" class="wide">Tüm fotoğraf ve videoları indir</button>
+      <div id="dlProg" class="meta"></div>
+      <button id="dlClear" class="wide ghost">İndirilenleri sil</button>
+    </div>
+    <div class="group">
+      <h2>İlerleme</h2>
+      <div id="progInfo" class="meta"></div>
+      <button id="resetStats" class="wide danger">İlerlemeyi sıfırla</button>
+    </div>
+    <div class="group">
+      <h2>iPhone'a uygulama olarak ekle</h2>
+      <p class="hint">Safari'de bu sayfayı aç → alttaki <b>Paylaş</b> düğmesi → <b>Ana Ekrana Ekle</b>. Böylece tam ekran, uygulama gibi açılır.</p>
+      <p class="hint">Kaynak: Polonya Altyapı Bakanlığı resmi B kategorisi soru bankası: 2135 soru ve doğrulamada olan 164 soru.</p>
+    </div>
+  </section>
+</main>
+
+<nav id="tabs">
+  <button data-view="study" class="active">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+    <span>Çalış</span></button>
+  <button data-view="scan">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+    <span>Tara</span></button>
+  <button data-view="exam">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+    <span>Sınav</span></button>
+  <button data-view="settings">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    <span>Ayarlar</span></button>
+</nav>
+
+<div id="zoom" hidden><img alt=""></div>
+<div id="sheet" hidden><div class="sheet-body"><button class="sheet-close" aria-label="Kapat">✕</button><div class="sheet-content"></div></div></div>
+<canvas id="grab" hidden></canvas>
+<div id="loading">Sorular yükleniyor…</div>
+<script src="app.js"></script>
+</body>
+</html>
