@@ -31,6 +31,20 @@ function tokens(s) {
   for (const w of norm(s).split(" ")) if (w.length >= 3 || /^\d+$/.test(w)) out.add(w);
   return out;
 }
+// Art arda gelen üçer kelime, cümle sonu işaretiyle: "from the left", "the left ?". Cümle başı da ayırt ettiği için büyük
+// harfli hali de eklenir ("Are you allowed"). Arada "|" ya da okunamayan bir işaret varsa art arda sayılmaz.
+function runsOf(s) {
+  const out = new Set(); let last = [];
+  for (const raw of String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l").replace(/Ł/g, "L").split(/\s+/)) {
+    const parts = raw.match(/[A-Za-z0-9]+|[?.!]/g);
+    if (!parts) { last = []; continue; }
+    for (const w of parts) {
+      last = [...last.slice(-2), w];
+      if (last.length === 3) out.add(last.join(" ")).add(last.join(" ").toLowerCase());
+    }
+  }
+  return out;
+}
 
 /* ================= Ayarlar ve ilerleme ================= */
 const DEFAULTS = { voice: true, rate: 1, showPL: false, autoNext: false, examRev: false,
@@ -356,7 +370,8 @@ $("#fSearch").addEventListener("input", () => { clearTimeout(searchT); searchT =
 /* ================= TARA (kamera + yazı tanıma) ================= */
 let IX = null;
 function buildIndex() {
-  const docs = [], inv = new Map(), df = new Map(), byKey = new Map();
+  const docs = [], inv = new Map(), df = new Map(), byKey = new Map(), byRun = new Map();
+  const add = (map, k, d) => { const a = map.get(k); if (a) a.push(d); else map.set(k, [d]); };
   for (const q of Q) {
     const texts = [[q.q, ...(q.o || [])].join(" ")];
     if (q.q0) texts.push([q.q0, ...(q.o0 || [])].join(" "));   // resmi (hatalı) çeviri de ekranda görünebilir
@@ -365,41 +380,45 @@ function buildIndex() {
     for (const t of texts) {
       const toks = [...tokens(t)];
       if (toks.length < 2) continue;
-      const d = docs.length, key = toks.slice().sort().join(" "), part = !!q.o && t === q.q;
-      docs.push({ qid: q.id, toks, key, part, pl: t === q.pl });
+      const d = docs.length, key = norm(t), part = !!q.o && t === q.q;
+      docs.push({ qid: q.id, toks, key, pl: t === q.pl, runs: runsOf(t) });
       if (!byKey.has(key)) byKey.set(key, new Set());
       byKey.get(key).add(q.id);
       for (const w of toks) {
         if (!part) df.set(w, (df.get(w) || 0) + 1);
-        let a = inv.get(w); if (!a) inv.set(w, a = []); a.push(d);
+        add(inv, w, d);
       }
+      for (const r of docs[d].runs) add(byRun, r, d);
     }
   }
   const N = docs.length, idf = new Map();
   for (const [w, n] of df) idf.set(w, Math.log(1 + N / n));   // nadir kelimeler daha değerli
   for (const d of docs) d.total = d.toks.reduce((s, w) => s + idf.get(w), 0);
-  IX = { docs, inv, idf, byKey };
+  IX = { docs, inv, idf, byKey, byRun };
 }
-// Okunan yazıya en çok benzeyen soruyu ve ona en yakın diğer soruları (near) bulur.
-// Yazısı birebir aynı olan sorular birlikte döner.
+// Okunan yazıya en çok benzeyen soruyu ve ona en yakın diğer soruları (near) bulur. Yazısı birebir aynı olan sorular
+// birlikte döner. hits: sorunun üçlü kelimelerinden kaçı bu yazıda geçiyor.
 function matchText(text) {
   if (!IX) buildIndex();
-  const sc = new Map(); let known = 0;
+  const sc = new Map(), runs = runsOf(text); let known = 0;
   for (const w of tokens(text)) {
     const ids = IX.inv.get(w); if (!ids) continue;
     const wt = IX.idf.get(w); known += wt;
     for (const d of ids) sc.set(d, (sc.get(d) || 0) + wt);
   }
   if (!sc.size) return null;
-  const ranked = [];
+  let ranked = [];
   for (const [d, s] of sc) {
     const doc = IX.docs[d], r = s / doc.total, p = s / known;
-    ranked.push({ d, f: 2 * p * r / (p + r), cov: r });
+    ranked.push({ doc, f: 2 * p * r / (p + r), cov: r });
   }
   ranked.sort((a, b) => b.f - a.f);
+  // Puanı yakın sorularda kelimelerin sırası karar verir: "turn left … from the right" / "turn right … from the left"
+  const close = ranked.filter(r => r.f >= ranked[0].f - 0.15);
+  for (const r of close) r.hits = hits(r.doc, runs);
+  ranked = [...close.sort((a, b) => b.hits - a.hits || b.f - a.f), ...ranked.slice(close.length)];
   const near = [], used = new Set();
-  for (const r of ranked) {
-    const doc = IX.docs[r.d];
+  for (const { doc } of ranked) {
     if (used.has(doc.qid)) continue;
     const ids = [...IX.byKey.get(doc.key)].filter(id => !used.has(id));
     ids.forEach(id => used.add(id));
@@ -407,16 +426,44 @@ function matchText(text) {
     near.push({ qs, pl: doc.pl, ambiguous: new Set(qs.map(q => q.ans)).size > 1 });
     if (near.length === 4) break;
   }
-  const best = ranked[0], { qs, ambiguous } = near[0], group = new Set(qs.map(q => q.id)), top = IX.docs[best.d];
-  let rival = 0;
-  for (const r of ranked) {
-    const doc = IX.docs[r.d], qid = doc.qid;
-    if (group.has(qid)) continue;
-    if (doc.part && !top.part && best.cov >= 0.75 && IX.byKey.get(doc.key).has(top.qid)) continue;   // aynı cümle, başka şıklar: şıklar okunduysa rakip değil
-    if (!ambiguous && byId.get(qid).ans === qs[0].ans) continue;   // aynı cevaplı benzer soru sorun değil
-    rival = r.f; break;
+  return { ...near[0], near, ...ranked[0], runs };
+}
+function hits(doc, runs) { let n = 0; for (const r of doc.runs) if (runs.has(r)) n++; return n; }
+/* Cevap söylenecek kadar emin miyiz? Cevabı farklı hiçbir soru, son fotoğrafta (runs) okunanlara bu kadar uymamalı.
+   "… from the right?" ve "… from the left?" diye biten iki sorunun son kelimesi parlamanın altındaysa ikisi de aynı
+   derecede uyar; o zaman cevap söylenmez, sonraki fotoğraf beklenir. */
+function isSure(m, runs) {
+  const best = m && m.cov >= S.th / 100 ? hits(m.doc, runs) : 0;
+  if (!best) return false;
+  const ids = new Set(m.qs.map(q => q.id)), n = new Map();
+  for (const r of runs) for (const d of IX.byRun.get(r) || []) {
+    n.set(d, (n.get(d) || 0) + 1);
+    const { qid } = IX.docs[d];
+    if (n.get(d) >= best && !ids.has(qid) && (m.ambiguous || byId.get(qid).ans !== m.qs[0].ans)) return false;
   }
-  return { qs, ambiguous, near, cov: best.cov, f: best.f, margin: best.f - rival };
+  return true;
+}
+
+/* Tek fotoğraf yetmezse (ışık parlaması) son fotoğraflarda okunanlar birleştirilir. Önceki sorunun kelimeleri yeni soruya
+   karışmasın diye: soru bulununca saklananlar silinir, ekranda duran soruya uyan fotoğraf saklanmaz, başka bir soruya daha
+   çok uyan fotoğraf katılmaz ve emin olmak için son fotoğrafa bakılır. */
+const PHOTOS = 4, PHOTO_MS = 8000;
+let photos = [];   // tek başına yetmeyen son fotoğraflar, eskiden yeniye: { text, runs, hits, t }
+function joinPhotos(photo, m) {
+  photos = photos.filter(p => photo.t - p.t < PHOTO_MS).slice(1 - PHOTOS);
+  let used = [photo], sure = false;
+  for (const p of photos.slice().reverse()) {
+    const all = [...used, p], j = matchText(all.map(x => x.text).join(" | "));
+    if (!all.every(x => hits(j.doc, x.runs) >= x.hits)) continue;
+    used = all; m = j; sure = isSure(j, photo.runs);
+    if (sure) break;
+  }
+  photos.push(photo);
+  return { m, sure };
+}
+function isShown(photo) {   // ekranda duran sorunun kötü çıkmış bir fotoğrafı mı?
+  const g = result && result.groups[result.sel];
+  return !!g && IX.docs.some(d => g.qs.some(q => q.id === d.qid) && hits(d, photo.runs) >= photo.hits);
 }
 
 let ocrWorker = null, ocrLangLoaded = "", scanning = false, camStream = null, wakeLock = null;
@@ -465,6 +512,17 @@ function grayImage(c) {
   for (let i = 0, p = head.length; p < out.length; i += 4) out[p++] = (d[i] * 77 + d[i + 1] * 151 + d[i + 2] * 28) >> 8;
   return new Blob([out]);
 }
+
+// Okunan kelimeleri satır satır yazıya çevirir. Aynı satırda iki kelimenin arası normalden açıksa (aradaki kelime parlamada
+// kalmıştır ya da yan yana iki ayrı yazıdır) araya "|" koyar ki o iki kelime bitişik sanılmasın.
+function ocrText(data) {
+  return data.lines.map(l => l.words.map((w, i) => {
+    const p = l.words[i - 1]; if (!p) return w.text;
+    const letter = (w.bbox.x1 - w.bbox.x0 + p.bbox.x1 - p.bbox.x0) / (w.text.length + p.text.length);
+    return (w.bbox.x0 - p.bbox.x1 > GAP * letter ? "| " : "") + w.text;
+  }).join(" ")).join("\n");
+}
+const GAP = 2.5;   // harf genişliği
 
 /* Okunacak alanı seçme: önizlemenin üstünde parmakla/fareyle dikdörtgen çizilir. */
 let roiSelecting = false;
@@ -580,28 +638,36 @@ function pictureGrid(qs) {
 }
 function handleOcr(text, ms) {
   if (S.debug) $("#ocrText").textContent = text;
-  const m = matchText(text);
-  const pct = m ? Math.round(m.cov * 100) : 0;
-  const sure = m && m.cov >= S.th / 100 && (m.margin >= 0.06 || (m.cov >= 0.9 && m.margin >= 0.03));
+  let m = matchText(text), sure = isSure(m, m && m.runs);
   shrink = !sure && !shrink && scanSource === "cam";   // tuttuysa yine büyütülmüşe dön (küçük yazılı şıklar da okunsun)
+  if (!sure && m && scanSource === "cam") {   // paylaşılan ekranda parlama olmaz
+    const photo = { text, runs: m.runs, hits: m.hits, t: performance.now() };
+    if (!isShown(photo)) ({ m, sure } = joinPhotos(photo, m));
+    else if (photo.hits) {
+      unsure = []; strayReads = 0;
+      return setScanStatus(result.picked ? "Seçtiğin soru gösteriliyor." : "Bulundu, aynı soru okunuyor.");
+    }
+    else m = null;   // hiçbir sorudan iz yok: ekrandaki cevap kalsın, okunamadığı yazılsın
+  }
+  if (sure) photos = [];
   if (!sure) {
     unsure = [...unsure.slice(-1), m || { f: 0 }];
     if (unsure.length < 2) return;   // önce diğer büyüklük de denensin
     const top = unsure[0].f > unsure[1].f ? unsure[0] : unsure[1];
     if (top.f >= NEAR_MIN) {
-      setScanStatus(`Taranıyor… ${(ms / 1000).toFixed(1)} sn · en yakın %${Math.round(top.cov * 100)}`);
+      setScanStatus(`Okunan: %${Math.round(top.cov * 100)}.` + (scanSource === "cam" ? " Yazının tamamı görünsün, ışık parlıyorsa telefonu biraz kaydır." : ""));
       offerNear(top);
     } else setScanStatus(S.roi[scanSource] ? "Seçilen alanda soru okunamıyor." : scanSource === "screen" ? "Paylaşılan ekranda soru okunamıyor." : "Soru okunamıyor: yaklaş ve sabit tut.");
     return;
   }
   unsure = [];
-  setScanStatus(`Bulundu (%${pct} okundu) · ${(ms / 1000).toFixed(1)} sn`);
+  setScanStatus(`Bulundu (%${Math.round(m.cov * 100)} okundu) · ${(ms / 1000).toFixed(1)} sn`);
   strayReads = 0;
   const key = m.qs.map(q => q.id).join(",");
   if (key === lastKey) { rivalKey = ""; return; }
-  if (result && result.picked) {   // elle seçilen soruyu, aynı ekrana bakarken uygulama değiştirmesin
-    if (!lastKey && result.groups.some(g => g.qs.includes(m.qs[0]))) { lastKey = key; return; }
-    if (key !== rivalKey) { rivalKey = key; return; }   // başka soruya geçildiyse ikinci okumada değiştir
+  if (result && result.picked) {   // elle seçilen soru, ancak başka bir soru art arda iki kez okunursa değişir
+    if (result.groups[result.sel].qs.includes(m.qs[0])) { lastKey = key; rivalKey = ""; return; }
+    if (key !== rivalKey) { rivalKey = key; return; }
   }
   lastKey = key; rivalKey = "";
   result = { groups: m.near, sel: 0, q: m.ambiguous ? null : m.qs[0], f: m.f };
@@ -630,7 +696,7 @@ async function scanLoop() {
       try {
         const { data } = await ocrWorker.recognize(grayImage(grabFrame()));
         if (!scanning) break;
-        handleOcr(data.text || "", performance.now() - t0);
+        handleOcr(ocrText(data), performance.now() - t0);
       } catch (e) { setScanStatus("Okuma hatası: " + e.message); await sleep(800); }
     }
     await sleep(80);
@@ -667,7 +733,7 @@ async function startScan(source = "cam") {
   const v = $("#cam"); v.srcObject = camStream;
   // Görüntü henüz gelmediyse play() uzun süre bekleyebilir; en fazla 1.5 sn bekle, tarama döngüsü kareyi kendisi bekler.
   await Promise.race([v.play().catch(() => {}), sleep(1500)]);
-  scanning = true; lastKey = ""; rivalKey = ""; strayReads = 0; unsure = []; shrink = false; result = null; lastSpoken = null;
+  scanning = true; lastKey = ""; rivalKey = ""; strayReads = 0; unsure = []; photos = []; shrink = false; result = null; lastSpoken = null;
   $("#scanResult").replaceChildren(); $("#bigAnswer").textContent = "–";
   const stage = $(".stage");
   stage.classList.add("running");

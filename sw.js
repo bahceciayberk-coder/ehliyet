@@ -1,5 +1,5 @@
 /* Çevrimdışı çalışma: uygulama dosyaları + açılan fotoğraf/videolar telefona kaydedilir. */
-const V = "5", SHELL = "shell-v" + V, MEDIA = "media-v1", CDN = "cdn-v1";
+const V = "6", SHELL = "shell-v" + V, MEDIA = "media-v1", CDN = "cdn-v1";
 const SHELL_FILES = ["./", "index.html", "style.css?v=" + V, "app.js?v=" + V, "data/questions.json", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 
