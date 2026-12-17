@@ -638,7 +638,8 @@ $("#soundEdit").addEventListener("click", () => {
   if (!soundEditing) { S.sounds = S.sounds.map(t => t.trim()).filter(Boolean); saveS(); }
   renderSounds();
 });
-$("#soundForm").addEventListener("submit", e => { e.preventDefault(); sayUser($("#soundText").value); });
+$("#soundRead").addEventListener("click", () => sayUser($("#soundText").value));
+$("#soundText").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); sayUser(e.target.value); } });
 $("#soundAdd").addEventListener("click", () => {
   const t = $("#soundText").value.trim();
   if (!t) { $("#soundText").focus(); return; }

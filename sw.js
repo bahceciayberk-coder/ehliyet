@@ -1,10 +1,10 @@
 /* Çevrimdışı çalışma: uygulama dosyaları + açılan fotoğraf/videolar telefona kaydedilir. */
-const SHELL = "shell-v2", MEDIA = "media-v1", CDN = "cdn-v1";
-const SHELL_FILES = ["./", "index.html", "style.css", "app.js", "data/questions.json", "manifest.webmanifest",
+const V = "4", SHELL = "shell-v" + V, MEDIA = "media-v1", CDN = "cdn-v1";
+const SHELL_FILES = ["./", "index.html", "style.css?v=" + V, "app.js?v=" + V, "data/questions.json", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys()
@@ -27,12 +27,13 @@ self.addEventListener("fetch", e => {
 // Uygulama dosyaları: internet varsa en yenisini al ve kaydet; yoksa (veya 3 sn içinde gelmezse) kayıtlıyı ver.
 async function staleWhileRevalidate(req) {
   const cache = await caches.open(SHELL);
-  const net = fetch(req).then(r => { if (r.ok) cache.put(req, r.clone()); return r; }).catch(() => null);
+  // no-cache: tarayıcının 10 dk'lık eski kopyasını değil, sunucudaki güncel dosyayı al.
+  const net = fetch(req.url, { cache: "no-cache" }).then(r => { if (r.ok) cache.put(req, r.clone()); return r; }).catch(() => null);
   const timeout = new Promise(r => setTimeout(() => r(null), 3000));
   const first = await Promise.race([net, timeout]);
   if (first) return first;
-  const hit = await cache.match(req, { ignoreSearch: true });
-  return hit || (await net) || new Response("Çevrimdışı", { status: 503 });
+  // Önce tam aynı sürüm; yeni sayfa eski kodla karışmasın diye başka sürüm ancak internet yoksa verilir.
+  return (await cache.match(req)) || (await net) || (await cache.match(req, { ignoreSearch: true })) || new Response("Çevrimdışı", { status: 503 });
 }
 async function cacheFirst(req, name) {
   const cache = await caches.open(name);
