@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 <title>Ehliyet B</title>
 </head>
 <body>
@@ -50,43 +50,47 @@
 
   <!-- TARA -->
   <section id="view-scan" class="view" hidden>
-    <div id="typeBox" hidden>
-      <div class="typebar">
-        <input id="typeText" type="search" maxlength="400" placeholder="Sorudan birkaç kelime…" aria-label="Sorudan birkaç kelime"
-          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
-        <button id="typeClose" type="button">Vazgeç</button>
+    <div id="scanLeft">
+      <div class="stage">
+        <video id="cam" playsinline muted autoplay></video>
+        <div id="bigAnswer">–</div>
+        <pre id="ocrText" hidden></pre>
+        <div id="camHint">Kamerayı sorunun yazısına tut.<br>Soruyu tanıyınca cevabı sesli söyler.</div>
+        <div id="roiBox" hidden></div>
+        <div id="roiHint">Okunacak alanı fareyle (telefonda parmakla) çerçevele:<br>sorunun sol üstünden basılı tutup sağ altına sürükle.</div>
+        <div id="roiTools">
+          <button id="roiBtn" hidden>▢ Alan seç</button>
+          <button id="roiClear" hidden>✕ Tüm görüntü</button>
+          <button id="typeBtn" class="typeopen">✎ Soruyu yaz</button>
+        </div>
       </div>
-      <p id="typeHint" class="hint"></p>
-      <div id="typeList" class="near"></div>
+      <div id="scanStatus" class="meta">Kamerayı aç ya da bilgisayardaysan ekranı paylaş.</div>
+      <div class="bottombar">
+        <button id="scanBtn" class="primary">Kamerayı aç</button>
+        <button id="screenBtn" hidden>Ekranı paylaş</button>
+        <button id="repeatBtn">Tekrar söyle</button>
+      </div>
+      <aside id="sounds" aria-label="Ses butonları">
+        <div class="shead"><b>Ses butonları</b><button id="soundEdit" type="button">Düzenle</button></div>
+        <div id="soundList"></div>
+        <div id="soundForm">
+          <input id="soundText" type="text" maxlength="200" placeholder="Yaz, okusun…" aria-label="Okunacak yazı" autocomplete="off" enterkeyhint="go">
+          <button type="button" id="soundRead" class="primary">Oku</button>
+          <button type="button" id="soundAdd">+ Buton yap</button>
+        </div>
+      </aside>
     </div>
-    <div class="stage">
-      <video id="cam" playsinline muted autoplay></video>
-      <div id="bigAnswer">–</div>
-      <pre id="ocrText" hidden></pre>
-      <div id="camHint">Kamerayı sorunun yazısına tut.<br>Soruyu tanıyınca cevabı sesli söyler.</div>
-      <div id="roiBox" hidden></div>
-      <div id="roiHint">Okunacak alanı fareyle (telefonda parmakla) çerçevele:<br>sorunun sol üstünden basılı tutup sağ altına sürükle.</div>
-      <div id="roiTools">
-        <button id="roiBtn" hidden>▢ Alan seç</button>
-        <button id="roiClear" hidden>✕ Tüm görüntü</button>
-        <button id="typeBtn">✎ Soruyu yaz</button>
+    <div id="scanRight">
+      <div id="typeBox" hidden>
+        <div class="typebar">
+          <input id="typeText" type="search" maxlength="400" placeholder="Sorudan birkaç kelime…" aria-label="Sorudan birkaç kelime"
+            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+          <button id="typeClose" type="button">Vazgeç</button>
+        </div>
+        <p id="typeHint" class="hint"></p>
+        <div id="typeList" class="near"></div>
       </div>
-    </div>
-    <div id="scanStatus" class="meta">Kamerayı aç ya da bilgisayardaysan ekranı paylaş.</div>
-    <aside id="sounds" aria-label="Ses butonları">
-      <div class="shead"><b>Ses butonları</b><button id="soundEdit" type="button">Düzenle</button></div>
-      <div id="soundList"></div>
-      <div id="soundForm">
-        <input id="soundText" type="text" maxlength="200" placeholder="Yaz, okusun…" aria-label="Okunacak yazı" autocomplete="off" enterkeyhint="go">
-        <button type="button" id="soundRead" class="primary">Oku</button>
-        <button type="button" id="soundAdd">+ Buton yap</button>
-      </div>
-    </aside>
-    <div id="scanResult"></div>
-    <div class="bottombar">
-      <button id="scanBtn" class="primary">Kamerayı aç</button>
-      <button id="screenBtn" hidden>Ekranı paylaş</button>
-      <button id="repeatBtn">Tekrar söyle</button>
+      <div id="scanResult"></div>
     </div>
   </section>
 
@@ -159,6 +163,6 @@
 <canvas id="grab" hidden></canvas>
 <div id="loading">Sorular yükleniyor…</div>
 <!-- app.js, style.css değişince buradaki ve sw.js içindeki sürümü (v) birlikte artır -->
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

@@ -574,7 +574,7 @@ function drawRoi() {
   });
   $("#roiBtn").addEventListener("click", () => setSelecting(!roiSelecting));
   $("#roiClear").addEventListener("click", () => { S.roi[scanSource] = null; saveS(); drawRoi(); lastKey = ""; setScanStatus("Tüm görüntü okunuyor."); });
-  window.addEventListener("resize", drawRoi);
+  new ResizeObserver(drawRoi).observe($("#cam"));   // görüntünün boyu değişince çerçeve de yerine otursun
 })();
 function flashBig(text) {
   const b = $("#bigAnswer"); b.textContent = text;
@@ -583,6 +583,7 @@ function flashBig(text) {
 /* Tarama sonucu. groups: en yakın sorular (yazısı aynı olanlar tek satır), sel: seçili satır (-1: emin değil),
    q: gösterilen soru (yazısı aynı, cevabı farklı sorularda resim seçilene kadar null), picked: insan dokunarak seçti,
    passed: yazarak seçerken görüp geçtiği sorular; kamera emin değilse bunları yeniden önermez, words: o sırada yazdıkları */
+const listed = f => [...result.groups, ...(result.passed || [])].some(g => g.qs.some(f));
 let result = null, strayReads = 0, rivalKey = "", unsure = [];   // unsure: art arda emin olunamayan okumalar
 const NEAR_MIN = 0.33;   // ölçüm: alakasız yazılar (menü, haber, klavye) en çok 0.31 alıyor
 
@@ -593,7 +594,7 @@ function showResult() {
   const list = title => [el("h3", {}, title),   // resim seçtirilirken o satır listede tekrarlanmaz
     el("div", { class: "near" }, nearRows(groups, pickResult, { sel, shown: q, words }).filter((r, i) => !askPicture || i !== sel))];
   $("#scanResult").replaceChildren(...(
-    !g ? [...list("Emin değilim, doğrusuna dokun:"), el("button", { class: "wide", type: "button", onclick: () => setTyping(true) }, "Listede yok, soruyu yaz")]
+    !g ? [...list("Emin değilim, doğrusuna dokun:"), el("button", { class: "wide typeopen", type: "button", onclick: () => setTyping(true) }, "Listede yok, soruyu yaz")]
     : askPicture ? [el("h3", {}, g.qs[0].o ? `Aynı cümleyle ${g.qs.length} soru var. ${scanning ? "Şıkları da göster ya da ekrandaki" : "Ekrandaki"} şıkka dokun:`
         : `Bu yazıyla ${g.qs.length} soru var — ekrandaki resme benzeyene dokun:`), pictureGrid(g.qs),
         ...list("Soru bunlardan biri değilse:")]
@@ -652,7 +653,7 @@ function handleOcr(text, ms) {
     const photo = { text, runs: m.runs, hits: m.hits, t: performance.now() };
     if (!isShown(photo)) ({ m, sure } = joinPhotos(photo, m));
     else if (photo.hits) {
-      unsure = []; strayReads = 0;
+      unsure = []; strayReads = 0; forgetLast();
       return setScanStatus(result.picked ? "Seçtiğin soru gösteriliyor." : "Bulundu, aynı soru okunuyor.");
     }
     else m = null;   // hiçbir sorudan iz yok: ekrandaki cevap kalsın, okunamadığı yazılsın
@@ -661,11 +662,13 @@ function handleOcr(text, ms) {
   if (!sure) {
     unsure = [...unsure.slice(-1), m || { f: 0 }];
     if (unsure.length < 2) return;   // önce diğer büyüklük de denensin
+    forgetLast();
     const top = unsure[0].f > unsure[1].f ? unsure[0] : unsure[1];
     if (top.f >= NEAR_MIN) {
       setScanStatus(`Okunan: %${Math.round(top.cov * 100)}.` + (scanSource === "cam" ? " Yazının tamamı görünsün, ışık parlıyorsa telefonu biraz kaydır." : ""));
-      offerNear(top);
-    } else setScanStatus(S.roi[scanSource] ? "Seçilen alanda soru okunamıyor." : scanSource === "screen" ? "Paylaşılan ekranda soru okunamıyor." : "Soru okunamıyor: yaklaş, sabit tut ya da soruyu yaz.");
+      if (!typed.length) offerNear(top);   // yazarak aranırken liste değişmesin
+    } else setScanStatus(S.roi[scanSource] ? "Seçilen alanda soru okunamıyor, istersen soruyu yaz." : scanSource === "screen"
+      ? "Paylaşılan ekranda soru okunamıyor, istersen soruyu yaz." : "Soru okunamıyor: yaklaş, sabit tut ya da soruyu yaz.");
     return;
   }
   unsure = [];
@@ -680,14 +683,21 @@ function handleOcr(text, ms) {
   }
   lastKey = key; rivalKey = "";
   result = { groups: m.near, sel: 0, q: m.ambiguous ? null : m.qs[0], f: m.f };
+  if ($("#typeText").value) setTyping(false);   // bilgisayarda yazarken okuma sürer: soru bulundu, yazılana gerek kalmadı
   showResult();
+}
+// Kameranın en son bulduğu soru artık ekranda değil. O sırada elle başka soru seçilmişse, eskisine dönülünce kamera onu yine
+// gösterebilsin diye unutulur (seçerken görüp geçtiği bir soruysa unutulmaz, yeniden çıkmaz).
+function forgetLast() {
+  const last = parseInt(lastKey);
+  if (result && result.picked && !listed(q => q.id === last)) lastKey = "";
 }
 // Emin olunamayan okumada en yakın 3 soruyu önerir. Liste parmağın altında oynamasın diye ancak daha iyi bir okumada
 // ya da art arda 3 okuma ekrandakinden başka bir soruyu gösterince değişir.
 function offerNear(m) {
   const groups = m.near.slice(0, 3);
   if (result) {
-    const has = g => [...result.groups, ...(result.passed || [])].some(x => x.qs[0] === g.qs[0]);
+    const has = g => listed(q => q === g.qs[0]);
     strayReads = has(groups[0]) ? 0 : strayReads + 1;
     const better = result.sel < 0 && m.f > result.f + 0.02;
     if (better && groups.every(has)) { result.f = m.f; return; }
@@ -757,43 +767,71 @@ function markTyped(text, words) {
   }
   return parts.map((x, i) => marked.has(i) ? el("mark", {}, x) : x);
 }
-let typing = false, typed = [], typeT = 0;   // typed: listedeki satırlar
+/* Telefonda "Soruyu yaz" ayrı bir ekran gibi açılır (typing): liste klavyenin üstünde kalsın diye görüntü ve butonlar çekilir,
+   okuma bekler. Bilgisayarda (pc) kutu hep açıktır, hiçbir şey gizlenmez ve okuma sürer: soru kesin bulunursa liste kapanır. */
+const pc = matchMedia("(pointer: fine)");   // fare var
+let typing = false, typed = [], active = 0, typeT = 0, typedAt = -1e9;   // typed: satırlar, active: klavyeyle gezilen satır
 function setTyping(on) {
-  typing = on;
+  typing = on && !pc.matches;
   if (on) setSelecting(false);
-  $("#view-scan").classList.toggle("typing", on);
-  $(".stage").inert = on;
-  $("#typeBox").hidden = !on;
-  $("#typeText").value = "";
-  clearTimeout(typeT); typedWords.clear();
+  $("#view-scan").classList.toggle("typing", typing);
+  $(".stage").inert = typing;
+  $("#typeBox").hidden = !on && !pc.matches;
+  $("#typeText").value = ""; typedAt = -1e9;
+  typedWords.clear(); renderTyped();
   window.scrollTo(0, 0);
-  if (on) { renderTyped(); $("#typeText").focus({ preventScroll: true }); }   // iPhone klavyeyi ancak dokunuşun içinde açar
-  else { $("#typeText").blur(); if (scanning && $("#cam").paused) $("#cam").play().catch(() => {}); }
+  if (on) $("#typeText").focus({ preventScroll: true });   // iPhone klavyeyi ancak dokunuşun içinde açar
+  else if (!pc.matches) { $("#typeText").blur(); if (scanning && $("#cam").paused) $("#cam").play().catch(() => {}); }
 }
 function renderTyped() {
   const text = $("#typeText").value, words = wordsOf(text);
+  clearTimeout(typeT); typeT = 0;
   typed = words.length ? findTyped(text) : [];
-  $("#typeHint").textContent = typed.length ? "Doğru soruya dokun (yazdığın kelimeler sarı):"
+  $("#view-scan").classList.toggle("searching", words.length > 0);
+  $("#typeHint").textContent = typed.length
+    ? pc.matches ? "Doğru soruya tıkla ya da ↑ ↓ ile gel, Enter'a bas. Yazdığın kelimeler sarı." : "Doğru soruya dokun (yazdığın kelimeler sarı):"
     : words.length ? "Benzer soru yok. Sorudan başka bir kelime dene (İngilizce ya da Lehçe)."
-    : "Sorudan 3-4 kelime yaz (İngilizce ya da Lehçe). En hızlısı o soruya özel kelimeler: yield, tram, left…";
+    : (pc.matches ? "Bulunan soru burada çıkar. Bulunamazsa sorudan" : "Sorudan") + " 3-4 kelime yaz (İngilizce ya da Lehçe). En hızlısı o soruya özel kelimeler: yield, tram, left…";
   $("#typeList").replaceChildren(...nearRows(typed, pickTyped, { words: text }));
+  if (pc.matches) goTo(0);
+}
+function goTo(i) {   // ↑ ↓ ile gezilen satır
+  const rows = [...$("#typeList").children]; if (!rows.length) return;
+  active = (i + rows.length) % rows.length;
+  rows.forEach((r, k) => r.classList.toggle("on", k === active));
+  rows[active].scrollIntoView({ block: "nearest" });
 }
 function pickTyped(i, q) {
-  const offered = result && result.sel < 0 ? result.groups : [], last = lastKey.split(",")[0];
+  const offered = result && result.sel < 0 ? result.groups : [];
   result = { groups: [typed[i], ...typed.filter((g, j) => j !== i).slice(0, 3)], sel: 0, q, picked: true, passed: [...typed, ...offered],
     words: $("#typeText").value };
-  // Kameranın son bulduğu soru bu listede yoksa önceki sorudur: ona dönülürse kamera onu yine göstersin.
-  if (!typed.some(g => g.qs.some(x => String(x.id) === last))) lastKey = "";
+  if (unsure.length > 1) forgetLast();
   photos = []; unsure = []; strayReads = 0;
   setTyping(false);
   setScanStatus("Seçtiğin soru gösteriliyor.");
   showResult();
-  if (!q) $("#scanResult").scrollIntoView();   // resim seçilecek
+  if (!q && !pc.matches) $("#scanResult").scrollIntoView();   // resim seçilecek
 }
 $("#typeBtn").addEventListener("click", () => setTyping(true));
 $("#typeClose").addEventListener("click", () => setTyping(false));
-$("#typeText").addEventListener("input", () => { clearTimeout(typeT); typeT = setTimeout(renderTyped, 200); });
-$("#typeText").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) e.target.blur(); });   // klavye kapansın, liste görünsün
+$("#typeText").addEventListener("input", () => { typedAt = performance.now(); clearTimeout(typeT); typeT = setTimeout(renderTyped, 200); });
+$("#typeText").addEventListener("keydown", e => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (e.isComposing) return;
+  if (!pc.matches) { if (e.key === "Enter") e.target.blur(); }   // telefonda klavye kapansın, liste görünsün
+  else if (e.key === "Escape") setTyping(false);
+  else if (typeT && (step || e.key === "Enter")) { e.preventDefault(); renderTyped(); }   // önce son yazılanın listesi gelsin
+  else if (step) { e.preventDefault(); goTo(active + step); }
+  else if (e.key === "Enter" && typed.length) $("#typeList").children[active].click();
+});
+// Bilgisayarda Tara ekranındayken kutuya tıklamadan yazmaya başlanabilir.
+document.addEventListener("keydown", e => {
+  if (view === "scan" && pc.matches && !e.ctrlKey && !e.altKey && !e.metaKey && /^[\p{L}\p{N}]$/u.test(e.key)
+    && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) $("#typeText").focus();
+});
+if (pc.matches) $("#typeText").placeholder = "Soruyu yaz: sorudan 3-4 kelime…";
+pc.addEventListener?.("change", () => setTyping(false));   // eski iPhone'larda (iOS 13) yok
+setTyping(false);
 
 async function scanLoop() {
   const v = $("#cam");
@@ -803,7 +841,7 @@ async function scanLoop() {
       try {
         const { data } = await ocrWorker.recognize(grayImage(grabFrame()));
         if (!scanning) break;
-        if (!typing) handleOcr(ocrText(data), performance.now() - t0);
+        if (!typing && performance.now() - typedAt > 2000) handleOcr(ocrText(data), performance.now() - t0);   // harf yazılırken beklesin
       } catch (e) { setScanStatus("Okuma hatası: " + e.message); await sleep(800); }
     }
     await sleep(80);
@@ -877,7 +915,7 @@ function stopScan() {
 }
 $("#screenBtn").hidden = !canShareScreen;
 if (canShareScreen) {
-  $("#camHint").innerHTML = "Telefonda: kamerayı sorunun yazısına tut.<br>Bilgisayarda: <b>Ekranı paylaş</b>'a bas, sorunun olduğu pencereyi seç.";
+  $("#camHint").innerHTML = "<b>Ekranı paylaş</b>'a bas, sorunun olduğu pencereyi seç.<br>Soruyu tanıyınca cevabı sesli söyler.";
 }
 $("#scanBtn").addEventListener("click", () => scanning ? stopScan() : startScan("cam"));
 $("#screenBtn").addEventListener("click", () => startScan("screen"));
