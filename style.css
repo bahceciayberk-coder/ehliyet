@@ -95,7 +95,7 @@ input[type=search] { width: 100%; margin-bottom: 8px; }
 @keyframes flash { from { transform: scale(1.3); color: #fff; } to { transform: scale(1); } }
 #ocrText { position: absolute; left: 8px; top: 8px; max-width: 58%; max-height: 80%; overflow: auto; margin: 0; padding: 6px;
   background: rgba(0,0,0,.75); color: #86efac; font-size: 10px; border-radius: 8px; white-space: pre-wrap; }
-#camHint { position: absolute; inset: auto 12px 12px; text-align: center; font-size: 14px; color: #cbd5e1; background: rgba(0,0,0,.55);
+#camHint { position: absolute; inset: auto 12px 52px; text-align: center; font-size: 14px; color: #cbd5e1; background: rgba(0,0,0,.55);
   border-radius: 12px; padding: 8px; }
 .stage.running #camHint { display: none; }
 .stage.screen video { object-fit: contain; }
@@ -107,9 +107,19 @@ input[type=search] { width: 100%; margin-bottom: 8px; }
 .stage.selecting { cursor: crosshair; touch-action: none; }
 .stage.selecting video { opacity: .75; }
 #roiBox { position: absolute; border: 2px dashed #facc15; border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); pointer-events: none; }
-#roiTools { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 6px; }
-#roiTools button { border: 0; border-radius: 10px; padding: 7px 11px; background: rgba(0,0,0,.72); color: #fff; font-size: 13px; font-weight: 600; }
+#roiTools { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+#roiTools button { pointer-events: auto; border: 0; border-radius: 10px; padding: 7px 11px; background: rgba(0,0,0,.72); color: #fff; font-size: 13px; font-weight: 600; }
 #roiTools #roiBtn { border: 1.5px solid #facc15; color: #facc15; }
+#roiTools #typeBtn { border: 1.5px solid #cbd5e1; }
+.stage.selecting #typeBtn { display: none; }
+/* Soruyu yaz: liste klavyenin üstünde kalsın diye kamera görüntüsü çekilir (tamamen gizlenirse iPhone görüntüyü durdurabilir) */
+.typebar { display: flex; gap: 8px; }
+.typebar input { flex: 1; min-width: 0; margin: 0; }
+.typebar button { border: 1px solid var(--line); border-radius: 12px; background: #1a2540; padding: 0 14px; font-weight: 600; }
+#typeList .nrow { font-size: 13px; line-height: 1.25; }
+.typing .stage { height: 1px; min-height: 0; opacity: 0; }
+.typing #scanStatus, .typing #scanResult, .typing .bottombar { display: none; }
+#scanResult { scroll-margin-top: calc(env(safe-area-inset-top) + 60px); }
 /* Ses butonları: telefonda önizlemenin altında, geniş ekranda sağdaki boşlukta */
 #view-scan { position: relative; }
 #sounds { margin-top: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px; }
@@ -128,6 +138,7 @@ input[type=search] { width: 100%; margin-bottom: 8px; }
 #soundForm button { flex: 1; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: #1a2540; font-size: 14px; font-weight: 600; }
 #soundForm button.primary { background: var(--acc); }
 @media (max-width: 1269px) {   /* dar ekran: iki ince satır, bulunan soru ekranda kalsın */
+  .typing #sounds { display: none; }
   #sounds { margin: 0 0 10px; padding: 8px; }
   #sounds { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
   .shead { display: contents; }

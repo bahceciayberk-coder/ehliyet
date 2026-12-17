@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <title>Ehliyet B</title>
 </head>
 <body>
@@ -50,6 +50,15 @@
 
   <!-- TARA -->
   <section id="view-scan" class="view" hidden>
+    <div id="typeBox" hidden>
+      <div class="typebar">
+        <input id="typeText" type="search" maxlength="400" placeholder="Sorudan birkaç kelime…" aria-label="Sorudan birkaç kelime"
+          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        <button id="typeClose" type="button">Vazgeç</button>
+      </div>
+      <p id="typeHint" class="hint"></p>
+      <div id="typeList" class="near"></div>
+    </div>
     <div class="stage">
       <video id="cam" playsinline muted autoplay></video>
       <div id="bigAnswer">–</div>
@@ -57,9 +66,10 @@
       <div id="camHint">Kamerayı sorunun yazısına tut.<br>Soruyu tanıyınca cevabı sesli söyler.</div>
       <div id="roiBox" hidden></div>
       <div id="roiHint">Okunacak alanı fareyle (telefonda parmakla) çerçevele:<br>sorunun sol üstünden basılı tutup sağ altına sürükle.</div>
-      <div id="roiTools" hidden>
-        <button id="roiBtn">▢ Alan seç</button>
+      <div id="roiTools">
+        <button id="roiBtn" hidden>▢ Alan seç</button>
         <button id="roiClear" hidden>✕ Tüm görüntü</button>
+        <button id="typeBtn">✎ Soruyu yaz</button>
       </div>
     </div>
     <div id="scanStatus" class="meta">Kamerayı aç ya da bilgisayardaysan ekranı paylaş.</div>
@@ -149,6 +159,6 @@
 <canvas id="grab" hidden></canvas>
 <div id="loading">Sorular yükleniyor…</div>
 <!-- app.js, style.css değişince buradaki ve sw.js içindeki sürümü (v) birlikte artır -->
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

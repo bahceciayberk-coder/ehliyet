@@ -26,11 +26,8 @@ function norm(s) {
   return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
     .replace(/ł/g, "l").replace(/ı/g, "i").replace(/[^a-z0-9]+/g, " ").trim();
 }
-function tokens(s) {
-  const out = new Set();
-  for (const w of norm(s).split(" ")) if (w.length >= 3 || /^\d+$/.test(w)) out.add(w);
-  return out;
-}
+const wordsOf = s => norm(s).split(" ").filter(w => w.length >= 3 || /^\d+$/.test(w));
+const tokens = s => new Set(wordsOf(s));
 // Art arda gelen üçer kelime, cümle sonu işaretiyle: "from the left", "the left ?". Cümle başı da ayırt ettiği için büyük
 // harfli hali de eklenir ("Are you allowed"). Arada "|" ya da okunamayan bir işaret varsa art arda sayılmaz.
 function runsOf(s) {
@@ -248,7 +245,7 @@ function showQuestionSheet(q, picked = null) {
 const TITLES = { study: "Çalış", scan: "Kamera ile tara", exam: "Deneme sınavı", settings: "Ayarlar" };
 let view = "study";
 function setView(v) {
-  if (view === "scan" && v !== "scan") stopScan();
+  if (view === "scan" && v !== "scan") { setTyping(false); stopScan(); }
   if (view === "exam" && v !== "exam") pauseExamMedia();
   view = v;
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("active", b.dataset.view === v);
@@ -417,6 +414,11 @@ function matchText(text) {
   const close = ranked.filter(r => r.f >= ranked[0].f - 0.15);
   for (const r of close) r.hits = hits(r.doc, runs);
   ranked = [...close.sort((a, b) => b.hits - a.hits || b.f - a.f), ...ranked.slice(close.length)];
+  const near = groupsOf(ranked, 4);
+  return { ...near[0], near, ...ranked[0], runs };
+}
+// Sıralanmış sorulardan ilk max satır; yazısı birebir aynı olan sorular tek satırda.
+function groupsOf(ranked, max) {
   const near = [], used = new Set();
   for (const { doc } of ranked) {
     if (used.has(doc.qid)) continue;
@@ -424,9 +426,9 @@ function matchText(text) {
     ids.forEach(id => used.add(id));
     const qs = ids.map(id => byId.get(id)).sort((a, b) => a.id - b.id);
     near.push({ qs, pl: doc.pl, ambiguous: new Set(qs.map(q => q.ans)).size > 1 });
-    if (near.length === 4) break;
+    if (near.length === max) break;
   }
-  return { ...near[0], near, ...ranked[0], runs };
+  return near;
 }
 function hits(doc, runs) { let n = 0; for (const r of doc.runs) if (runs.has(r)) n++; return n; }
 /* Cevap söylenecek kadar emin miyiz? Cevabı farklı hiçbir soru, son fotoğrafta (runs) okunanlara bu kadar uymamalı.
@@ -538,7 +540,7 @@ function videoBox() {   // görüntünün, video kutusu içindeki yeri (object-f
 }
 function drawRoi() {
   const box = $("#roiBox"), r = S.roi[scanSource];
-  $("#roiClear").hidden = !r;
+  $("#roiClear").hidden = !r || !scanning;
   if (!r || !scanning) { box.hidden = true; return; }
   const b = videoBox();
   Object.assign(box.style, { left: b.ox + r.x * b.vw * b.s + "px", top: b.oy + r.y * b.vh * b.s + "px",
@@ -579,7 +581,8 @@ function flashBig(text) {
   b.classList.remove("flash"); void b.offsetWidth; b.classList.add("flash");
 }
 /* Tarama sonucu. groups: en yakın sorular (yazısı aynı olanlar tek satır), sel: seçili satır (-1: emin değil),
-   q: gösterilen soru (yazısı aynı, cevabı farklı sorularda resim seçilene kadar null), picked: insan dokunarak seçti */
+   q: gösterilen soru (yazısı aynı, cevabı farklı sorularda resim seçilene kadar null), picked: insan dokunarak seçti,
+   passed: yazarak seçerken görüp geçtiği sorular; kamera emin değilse bunları yeniden önermez */
 let result = null, strayReads = 0, rivalKey = "", unsure = [];   // unsure: art arda emin olunamayan okumalar
 const NEAR_MIN = 0.33;   // ölçüm: alakasız yazılar (menü, haber, klavye) en çok 0.31 alıyor
 
@@ -588,29 +591,32 @@ function showResult() {
   lastSpoken = q;
   flashBig(q ? (q.t === "yn" ? ansLabel(q).toUpperCase() : q.ans) : "?");
   const list = title => [el("h3", {}, title),   // resim seçtirilirken o satır listede tekrarlanmaz
-    el("div", { class: "near" }, groups.map((x, i) => askPicture && i === sel ? null : nearRow(x, i)))];
+    el("div", { class: "near" }, nearRows(groups, pickResult, sel, q).filter((r, i) => !askPicture || i !== sel))];
   $("#scanResult").replaceChildren(...(
-    !g ? list("Emin değilim, doğrusuna dokun:")
-    : askPicture ? [el("h3", {}, g.qs[0].o ? `Aynı cümleyle ${g.qs.length} soru var. Şıkları da göster ya da ekrandaki şıkka dokun:`
+    !g ? [...list("Emin değilim, doğrusuna dokun:"), el("button", { class: "wide", type: "button", onclick: () => setTyping(true) }, "Listede yok, soruyu yaz")]
+    : askPicture ? [el("h3", {}, g.qs[0].o ? `Aynı cümleyle ${g.qs.length} soru var. ${scanning ? "Şıkları da göster ya da ekrandaki" : "Ekrandaki"} şıkka dokun:`
         : `Bu yazıyla ${g.qs.length} soru var — ekrandaki resme benzeyene dokun:`), pictureGrid(g.qs),
         ...list("Soru bunlardan biri değilse:")]
     : [...list("Soru yanlışsa doğrusuna dokun:"), cardEl(q, { reveal: true })]));
   if (q) say(answerSpeech(q));
-  else if (askPicture) say([{ text: g.qs[0].o ? "Birden fazla soru var, şıkları da göster." : "Birden fazla soru var, resme bak.", lang: "tr" }]);
+  else if (askPicture) say([{ text: "Birden fazla soru var, " + (!g.qs[0].o ? "resme bak." : scanning ? "şıkları da göster." : "şıkka bak."), lang: "tr" }]);
 }
 function pickResult(sel, q) {
   Object.assign(result, { sel, q, picked: true });
   showResult();
 }
-function nearRow(g, i) {
-  const selected = i === result.sel, q = selected && result.q || g.qs[0], t = thumbUrl(q);
-  const text = x => x.pl ? x.qs[0].pl : x.qs[0].q, other = result.groups[i ? 0 : 1];
-  return el("button", { class: "nrow" + (selected ? " sel" : ""), type: "button",
-      onclick: () => pickResult(i, g.ambiguous ? null : q) },
-    t ? el("img", { src: t, alt: "" }) : el("span", { class: "nimg" }, "Görsel yok"),
-    el("span", { class: "ntext" }, diffText(text(g), other ? text(other) : ""),
-      q.t === "abc" && !g.ambiguous ? el("small", {}, `${q.ans}. ${q.o["ABC".indexOf(q.ans)]}`) : null),
-    g.ambiguous ? el("span", { class: "ans pick" }, g.qs[0].o ? "Şıkka bak" : selected ? "Resmi değiştir" : "Resim seç") : el("span", { class: "ans" + (q.ans === "N" ? " no" : "") }, ansLabel(q)));
+// Benzer soruların satırları: resim, cümle, cevap. sel: seçili satır, shown: o satırda gösterilen soru.
+function nearRows(groups, onPick, sel = -1, shown = null) {
+  const text = g => g.pl ? g.qs[0].pl : g.qs[0].q;
+  return groups.map((g, i) => {
+    const selected = i === sel, q = selected && shown || g.qs[0], t = thumbUrl(q), other = groups[i ? 0 : 1];
+    return el("button", { class: "nrow" + (selected ? " sel" : ""), type: "button", onclick: () => onPick(i, g.ambiguous ? null : q) },
+      t ? el("img", { src: t, alt: "" }) : el("span", { class: "nimg" }, "Görsel yok"),
+      el("span", { class: "ntext" }, diffText(text(g), other ? text(other) : ""),
+        q.t === "abc" && !g.ambiguous ? el("small", {}, `${q.ans}. ${q.o["ABC".indexOf(q.ans)]}`) : null),
+      g.ambiguous ? el("span", { class: "ans pick" }, g.qs[0].o ? "Şıkka bak" : selected ? "Resmi değiştir" : "Resim seç")
+        : el("span", { class: "ans" + (q.ans === "N" ? " no" : "") }, ansLabel(q)));
+  });
 }
 // Birbirine çok benzeyen sorularda farklı olan kelimeleri işaretler; sorular zaten bambaşkaysa işaretlemez.
 // Kelime sırasına bakar: "right of way … from the left" ile "right of way … from the right" farkı böyle bulunur.
@@ -657,7 +663,7 @@ function handleOcr(text, ms) {
     if (top.f >= NEAR_MIN) {
       setScanStatus(`Okunan: %${Math.round(top.cov * 100)}.` + (scanSource === "cam" ? " Yazının tamamı görünsün, ışık parlıyorsa telefonu biraz kaydır." : ""));
       offerNear(top);
-    } else setScanStatus(S.roi[scanSource] ? "Seçilen alanda soru okunamıyor." : scanSource === "screen" ? "Paylaşılan ekranda soru okunamıyor." : "Soru okunamıyor: yaklaş ve sabit tut.");
+    } else setScanStatus(S.roi[scanSource] ? "Seçilen alanda soru okunamıyor." : scanSource === "screen" ? "Paylaşılan ekranda soru okunamıyor." : "Soru okunamıyor: yaklaş, sabit tut ya da soruyu yaz.");
     return;
   }
   unsure = [];
@@ -666,8 +672,9 @@ function handleOcr(text, ms) {
   const key = m.qs.map(q => q.id).join(",");
   if (key === lastKey) { rivalKey = ""; return; }
   if (result && result.picked) {   // elle seçilen soru, ancak başka bir soru art arda iki kez okunursa değişir
-    if (result.groups[result.sel].qs.includes(m.qs[0])) { lastKey = key; rivalKey = ""; return; }
-    if (key !== rivalKey) { rivalKey = key; return; }
+    const same = result.groups[result.sel].qs.includes(m.qs[0]);
+    if (same && (result.q || m.ambiguous)) { lastKey = key; rivalKey = ""; return; }   // değilse şıklar okundu, hangi soru olduğu belli
+    if (!same && key !== rivalKey) { rivalKey = key; return; }
   }
   lastKey = key; rivalKey = "";
   result = { groups: m.near, sel: 0, q: m.ambiguous ? null : m.qs[0], f: m.f };
@@ -678,7 +685,7 @@ function handleOcr(text, ms) {
 function offerNear(m) {
   const groups = m.near.slice(0, 3);
   if (result) {
-    const has = g => result.groups.some(x => x.qs[0] === g.qs[0]);
+    const has = g => [...result.groups, ...(result.passed || [])].some(x => x.qs[0] === g.qs[0]);
     strayReads = has(groups[0]) ? 0 : strayReads + 1;
     const better = result.sel < 0 && m.f > result.f + 0.02;
     if (better && groups.every(has)) { result.f = m.f; return; }
@@ -688,15 +695,101 @@ function offerNear(m) {
   result = { groups, sel: -1, q: null, f: m.f };
   showResult();
 }
+
+/* ---- Soruyu yaz: kamera okuyamayınca sorudan birkaç kelime yazılır, benzer sorulardan doğrusuna dokunulur ---- */
+const typedWords = new Map();   // yazılan kelime → ona uyan soru kelimeleri ve ne kadar uydukları
+// Aynı kelime 1, yarım bırakılmış kelime ("appr" → "approaching") 0.9. Böyle başlayan kelime yoksa harf hatası aranır.
+function similarWords(w) {
+  if (typedWords.has(w)) return typedWords.get(w);
+  const out = new Map(), max = w.length < 4 ? 0 : w.length < 7 ? 1 : 2;
+  for (const v of IX.inv.keys()) if (v.startsWith(w)) out.set(v, v === w ? 1 : 0.9);
+  if (!out.size && max) for (const v of IX.inv.keys()) { const n = typos(w, v, max); if (n <= max) out.set(v, n > 1 ? 0.6 : 0.8); }
+  typedWords.set(w, out);
+  return out;
+}
+// Yazılan w, v kelimesinin başından kaç harf farklı (max'ı geçince aramayı bırakır). Yan yana iki harfi ters yazmak tek hatadır.
+function typos(w, v, max) {
+  const n = Math.min(v.length, w.length + max), rows = [Array.from({ length: n + 1 }, (_, j) => j)];
+  for (let i = 1; i <= w.length; i++) {
+    const p = rows[i - 1], c = rows[i] = [i];
+    for (let j = 1; j <= n; j++) {
+      c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (w[i - 1] === v[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && w[i - 1] === v[j - 2] && w[i - 2] === v[j - 1]) c[j] = Math.min(c[j], rows[i - 2][j - 2] + 1);
+    }
+    if (Math.min(...c) > max) return max + 1;
+  }
+  return Math.min(...rows[w.length]);
+}
+// Yazılan kelimelere en çok benzeyen sorular, en fazla 10 satır.
+function findTyped(text) {
+  if (!IX) buildIndex();
+  const words = wordsOf(text).filter(w => similarWords(w).size), weight = new Map(), score = new Map();
+  for (const w of new Set(words)) {
+    const found = new Map();
+    for (const [v, s] of similarWords(w)) for (const d of IX.inv.get(v)) if (!(found.get(d) >= s)) found.set(d, s);
+    weight.set(w, Math.log(1 + IX.docs.length / found.size));   // az soruda geçen kelime daha değerli
+    for (const [d, s] of found) score.set(d, (score.get(d) || 0) + weight.get(w) * s);
+  }
+  const order = (a, b) => b.s - a.s || a.doc.toks.length - b.doc.toks.length;   // eşitlikte kısa soru önce
+  const ranked = [...score].map(([d, s]) => ({ doc: IX.docs[d], s })).sort(order);
+  // Sorunun hem İngilizcesi hem Lehçesi aranır ama liste, yazılana daha çok uyan tek dilde olur.
+  const best = pl => { const r = ranked.find(r => r.doc.pl === pl); return r ? r.s : 0; }, pl = best(true) > best(false);
+  const rows = ranked.filter(r => r.doc.pl === pl), top = rows.slice(0, 60);
+  for (const r of top) {   // yazıldığı sırada ve birbirine yakın geçen kelimeler öne geçirir: "from right"
+    const a = r.doc.key.split(" ");
+    for (let i = 1; i < words.length; i++) {
+      const first = similarWords(words[i - 1]), then = similarWords(words[i]);
+      if (a.some((x, j) => first.has(x) && a.slice(j + 1, j + 4).some(y => then.has(y)))) r.s += 0.25 * Math.min(weight.get(words[i - 1]), weight.get(words[i]));
+    }
+  }
+  return groupsOf([...top.sort(order), ...rows.slice(60)], 10);
+}
+let typing = false, typed = [], typeT = 0;   // typed: listedeki satırlar
+function setTyping(on) {
+  typing = on;
+  if (on) setSelecting(false);
+  $("#view-scan").classList.toggle("typing", on);
+  $(".stage").inert = on;
+  $("#typeBox").hidden = !on;
+  $("#typeText").value = "";
+  clearTimeout(typeT); typedWords.clear();
+  window.scrollTo(0, 0);
+  if (on) { renderTyped(); $("#typeText").focus({ preventScroll: true }); }   // iPhone klavyeyi ancak dokunuşun içinde açar
+  else { $("#typeText").blur(); if (scanning && $("#cam").paused) $("#cam").play().catch(() => {}); }
+}
+function renderTyped() {
+  const text = $("#typeText").value, words = wordsOf(text);
+  typed = words.length ? findTyped(text) : [];
+  $("#typeHint").textContent = typed.length ? "Doğru soruya dokun:"
+    : words.length ? "Benzer soru yok. Sorudan başka bir kelime dene (İngilizce ya da Lehçe)."
+    : "Sorudan 3-4 kelime yaz (İngilizce ya da Lehçe). En hızlısı o soruya özel kelimeler: yield, tram, left…";
+  $("#typeList").replaceChildren(...nearRows(typed, pickTyped));
+}
+function pickTyped(i, q) {
+  const offered = result && result.sel < 0 ? result.groups : [], last = lastKey.split(",")[0];
+  result = { groups: [typed[i], ...typed.filter((g, j) => j !== i).slice(0, 3)], sel: 0, q, picked: true, passed: [...typed, ...offered] };
+  // Kameranın son bulduğu soru bu listede yoksa önceki sorudur: ona dönülürse kamera onu yine göstersin.
+  if (!typed.some(g => g.qs.some(x => String(x.id) === last))) lastKey = "";
+  photos = []; unsure = []; strayReads = 0;
+  setTyping(false);
+  setScanStatus("Seçtiğin soru gösteriliyor.");
+  showResult();
+  if (!q) $("#scanResult").scrollIntoView();   // resim seçilecek
+}
+$("#typeBtn").addEventListener("click", () => setTyping(true));
+$("#typeClose").addEventListener("click", () => setTyping(false));
+$("#typeText").addEventListener("input", () => { clearTimeout(typeT); typeT = setTimeout(renderTyped, 200); });
+$("#typeText").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) e.target.blur(); });   // klavye kapansın, liste görünsün
+
 async function scanLoop() {
   const v = $("#cam");
   while (scanning) {
-    if (v.readyState >= 2 && v.videoWidth) {
+    if (!typing && v.readyState >= 2 && v.videoWidth) {
       const t0 = performance.now();
       try {
         const { data } = await ocrWorker.recognize(grayImage(grabFrame()));
         if (!scanning) break;
-        handleOcr(ocrText(data), performance.now() - t0);
+        if (!typing) handleOcr(ocrText(data), performance.now() - t0);
       } catch (e) { setScanStatus("Okuma hatası: " + e.message); await sleep(800); }
     }
     await sleep(80);
@@ -738,7 +831,7 @@ async function startScan(source = "cam") {
   const stage = $(".stage");
   stage.classList.add("running");
   stage.classList.toggle("screen", source === "screen");
-  $("#roiTools").hidden = false;
+  $("#roiBtn").hidden = false;
   v.addEventListener("loadedmetadata", drawRoi, { once: true });
   drawRoi();
   // Ekran paylaşımında daha önce alan seçilmediyse hemen alan seçmeye başla (vazgeçilirse tüm ekran okunur).
@@ -763,7 +856,7 @@ function stopScan() {
   const stage = $(".stage");
   stage.classList.remove("running");
   $("#cam").srcObject = null;
-  $("#roiTools").hidden = true; $("#roiBox").hidden = true;
+  $("#roiBtn").hidden = $("#roiClear").hidden = $("#roiBox").hidden = true;
   $("#scanBtn").textContent = "Kamerayı aç"; $("#scanBtn").classList.remove("stop");
   $("#screenBtn").hidden = !canShareScreen;
   if (view === "scan") setScanStatus("Durduruldu.");
