@@ -164,6 +164,7 @@ input[type=search] { width: 100%; margin-bottom: 8px; }
   color: var(--mut); font-size: 11px; text-align: center; }
 .nrow small { display: block; margin-top: 2px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nrow mark { background: none; color: #facc15; font-weight: 700; }
+.nrow small:has(mark) { white-space: normal; }   /* yazılan kelime şıktaysa kesilmeden görünsün */
 .nrow .ans { min-width: 34px; text-align: center; font-weight: 800; padding: 5px 9px; border-radius: 9px; background: #166534; color: #fff; }
 .nrow .ans.no { background: #991b1b; }
 .nrow .ans.pick { background: #334155; font-size: 12px; max-width: 72px; }

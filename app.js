@@ -582,16 +582,16 @@ function flashBig(text) {
 }
 /* Tarama sonucu. groups: en yakın sorular (yazısı aynı olanlar tek satır), sel: seçili satır (-1: emin değil),
    q: gösterilen soru (yazısı aynı, cevabı farklı sorularda resim seçilene kadar null), picked: insan dokunarak seçti,
-   passed: yazarak seçerken görüp geçtiği sorular; kamera emin değilse bunları yeniden önermez */
+   passed: yazarak seçerken görüp geçtiği sorular; kamera emin değilse bunları yeniden önermez, words: o sırada yazdıkları */
 let result = null, strayReads = 0, rivalKey = "", unsure = [];   // unsure: art arda emin olunamayan okumalar
 const NEAR_MIN = 0.33;   // ölçüm: alakasız yazılar (menü, haber, klavye) en çok 0.31 alıyor
 
 function showResult() {
-  const { groups, sel, q } = result, g = groups[sel], askPicture = g && !q;
+  const { groups, sel, q, words } = result, g = groups[sel], askPicture = g && !q;
   lastSpoken = q;
   flashBig(q ? (q.t === "yn" ? ansLabel(q).toUpperCase() : q.ans) : "?");
   const list = title => [el("h3", {}, title),   // resim seçtirilirken o satır listede tekrarlanmaz
-    el("div", { class: "near" }, nearRows(groups, pickResult, sel, q).filter((r, i) => !askPicture || i !== sel))];
+    el("div", { class: "near" }, nearRows(groups, pickResult, { sel, shown: q, words }).filter((r, i) => !askPicture || i !== sel))];
   $("#scanResult").replaceChildren(...(
     !g ? [...list("Emin değilim, doğrusuna dokun:"), el("button", { class: "wide", type: "button", onclick: () => setTyping(true) }, "Listede yok, soruyu yaz")]
     : askPicture ? [el("h3", {}, g.qs[0].o ? `Aynı cümleyle ${g.qs.length} soru var. ${scanning ? "Şıkları da göster ya da ekrandaki" : "Ekrandaki"} şıkka dokun:`
@@ -605,15 +605,17 @@ function pickResult(sel, q) {
   Object.assign(result, { sel, q, picked: true });
   showResult();
 }
-// Benzer soruların satırları: resim, cümle, cevap. sel: seçili satır, shown: o satırda gösterilen soru.
-function nearRows(groups, onPick, sel = -1, shown = null) {
+// Benzer soruların satırları: resim, cümle, cevap. sel: seçili satır, shown: o satırda gösterilen soru, words: yazarak arandıysa
+// yazılanlar. Sarı olanlar yazarak aramada yazılan kelimeler, kameranın listesinde ise soruların birbirinden farklı kelimeleridir.
+function nearRows(groups, onPick, { sel = -1, shown = null, words = "" } = {}) {
   const text = g => g.pl ? g.qs[0].pl : g.qs[0].q;
   return groups.map((g, i) => {
     const selected = i === sel, q = selected && shown || g.qs[0], t = thumbUrl(q), other = groups[i ? 0 : 1];
+    const option = q.t === "abc" && !g.ambiguous ? q.o["ABC".indexOf(q.ans)] : "";
     return el("button", { class: "nrow" + (selected ? " sel" : ""), type: "button", onclick: () => onPick(i, g.ambiguous ? null : q) },
       t ? el("img", { src: t, alt: "" }) : el("span", { class: "nimg" }, "Görsel yok"),
-      el("span", { class: "ntext" }, diffText(text(g), other ? text(other) : ""),
-        q.t === "abc" && !g.ambiguous ? el("small", {}, `${q.ans}. ${q.o["ABC".indexOf(q.ans)]}`) : null),
+      el("span", { class: "ntext" }, words ? markTyped(text(g), words) : diffText(text(g), other ? text(other) : ""),
+        option ? el("small", {}, q.ans + ". ", words ? markTyped(option, words) : option) : null),
       g.ambiguous ? el("span", { class: "ans pick" }, g.qs[0].o ? "Şıkka bak" : selected ? "Resmi değiştir" : "Resim seç")
         : el("span", { class: "ans" + (q.ans === "N" ? " no" : "") }, ansLabel(q)));
   });
@@ -744,6 +746,17 @@ function findTyped(text) {
   }
   return groupsOf([...top.sort(order), ...rows.slice(60)], 10);
 }
+// Yazılan her kelimenin text içinde uyduğu yeri sarı yapar: aynısı varsa onu, yoksa devamını ("appr" → "approaching"), o da
+// yoksa harf hatasıyla uyanı. "to", "of" gibi kısa kelimeler aramaya katılmaz ama aynısı geçiyorsa onlar da sarı olur.
+function markTyped(text, words) {
+  const parts = text.match(/[\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+/gu) || [], keys = parts.map(norm), marked = new Set();
+  for (const w of new Set(norm(words).split(" ").filter(Boolean))) {
+    const like = wordsOf(w).length ? similarWords(w) : new Map([[w, 1]]);
+    const best = Math.max(...keys.map(k => like.get(k) || 0));
+    if (best) keys.forEach((k, i) => { if (like.get(k) === best) marked.add(i); });
+  }
+  return parts.map((x, i) => marked.has(i) ? el("mark", {}, x) : x);
+}
 let typing = false, typed = [], typeT = 0;   // typed: listedeki satırlar
 function setTyping(on) {
   typing = on;
@@ -760,14 +773,15 @@ function setTyping(on) {
 function renderTyped() {
   const text = $("#typeText").value, words = wordsOf(text);
   typed = words.length ? findTyped(text) : [];
-  $("#typeHint").textContent = typed.length ? "Doğru soruya dokun:"
+  $("#typeHint").textContent = typed.length ? "Doğru soruya dokun (yazdığın kelimeler sarı):"
     : words.length ? "Benzer soru yok. Sorudan başka bir kelime dene (İngilizce ya da Lehçe)."
     : "Sorudan 3-4 kelime yaz (İngilizce ya da Lehçe). En hızlısı o soruya özel kelimeler: yield, tram, left…";
-  $("#typeList").replaceChildren(...nearRows(typed, pickTyped));
+  $("#typeList").replaceChildren(...nearRows(typed, pickTyped, { words: text }));
 }
 function pickTyped(i, q) {
   const offered = result && result.sel < 0 ? result.groups : [], last = lastKey.split(",")[0];
-  result = { groups: [typed[i], ...typed.filter((g, j) => j !== i).slice(0, 3)], sel: 0, q, picked: true, passed: [...typed, ...offered] };
+  result = { groups: [typed[i], ...typed.filter((g, j) => j !== i).slice(0, 3)], sel: 0, q, picked: true, passed: [...typed, ...offered],
+    words: $("#typeText").value };
   // Kameranın son bulduğu soru bu listede yoksa önceki sorudur: ona dönülürse kamera onu yine göstersin.
   if (!typed.some(g => g.qs.some(x => String(x.id) === last))) lastKey = "";
   photos = []; unsure = []; strayReads = 0;
