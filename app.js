@@ -34,7 +34,8 @@ function tokens(s) {
 
 /* ================= Ayarlar ve ilerleme ================= */
 const DEFAULTS = { voice: true, rate: 1, showPL: false, autoNext: false, examRev: false,
-  ocr: "eng", th: 55, debug: false, filter: "all", order: "seq", roi: { cam: null, screen: null } };
+  ocr: "eng", th: 55, debug: false, filter: "all", order: "seq", roi: { cam: null, screen: null },
+  sounds: ["Selam", "Teşekkürler", "Bir dakika"] };
 const S = Object.assign({}, DEFAULTS, store.get("settings", {}));
 const saveS = () => store.set("settings", S);
 let stats = store.get("stats", {});            // soruNo: [doğru sayısı, yanlış sayısı, son cevap doğru mu (1/0)]
@@ -66,25 +67,53 @@ function voiceFor(lang) {
   }
   return list.find(v => v.localService) || list[0] || null;
 }
-function say(parts) {
+// Konuşma sırası: sesler üst üste binmez, biri bitince diğeri başlar.
+// Yeni cevap eski cevabı keser; ses butonları cevabı asla kesmez. Uzun bir yazı okunurken cevap gelirse cevap öne geçer.
+const LONG_TEXT = 40;
+let sayQueue = [], sayNow = null;
+function say(parts) {          // cevaplar ve uygulamanın kendi sözleri
   if (!S.voice || !("speechSynthesis" in window)) return;
-  const run = () => {
-    for (const p of parts) {
+  sayQueue = sayQueue.filter(x => x.user);
+  sayQueue.unshift({ parts });
+  if (!sayNow) playNext();
+  else if (!sayNow.user || sayNow.parts[0].text.length > LONG_TEXT) interruptSpeech();
+}
+function sayUser(text) {       // ses butonları ve yazı kutusu
+  text = text.trim();
+  if (!text || !("speechSynthesis" in window)) return;
+  const same = x => x && x.user && x.parts[0].text === text;
+  if (same(sayNow) || sayQueue.some(same)) return;   // üst üste basınca aynı söz birikmesin
+  sayQueue.push({ user: true, parts: [{ text, lang: "tr" }] });
+  if (!sayNow) playNext();
+}
+// iPhone (Safari) hatası: cancel()'dan hemen sonra speak() çağrılırsa ses hiç çıkmaz; kısa bir ara veriyoruz.
+function interruptSpeech() {
+  if (sayNow) clearTimeout(sayNow.timer);
+  const gap = sayNow = { parts: [{ text: "" }] };
+  try { speechSynthesis.cancel(); } catch (e) {}
+  gap.timer = setTimeout(() => { if (sayNow === gap) { sayNow = null; playNext(); } }, 120);
+}
+function playNext() {
+  const item = sayNow = sayQueue.shift() || null;
+  if (!item) return;
+  const done = () => { if (sayNow !== item) return; clearTimeout(item.timer); sayNow = null; playNext(); };
+  try {
+    item.utts = item.parts.map(p => {
       const u = new SpeechSynthesisUtterance(p.text);
       u.lang = { tr: "tr-TR", en: "en-US", pl: "pl-PL" }[p.lang];
       const v = voiceFor(p.lang); if (v) u.voice = v;
       u.rate = S.rate;
       u.onstart = () => { audioUnlocked = true; };
-      speechSynthesis.speak(u);
-    }
-  };
-  try {
-    // iPhone (Safari) hatası: cancel()'dan hemen sonra speak() çağrılırsa ses hiç çıkmaz.
-    // Bu yüzden sadece konuşma varsa susturup kısa bir ara veriyoruz; yoksa hemen konuşuyoruz.
-    if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); setTimeout(run, 120); }
-    else run();
+      return u;
+    });
+    const last = item.utts[item.utts.length - 1];
+    last.onend = last.onerror = done;
+    // Tarayıcı "bitti" haberini vermezse sıra kilitlenmesin.
+    const chars = item.parts.reduce((n, p) => n + p.text.length, 0);
+    item.timer = setTimeout(() => { if (sayNow === item) interruptSpeech(); }, 4000 + chars * 200 / S.rate);
+    item.utts.forEach(u => speechSynthesis.speak(u));
     if (speechSynthesis.paused) speechSynthesis.resume();
-  } catch (e) {}
+  } catch (e) { done(); }
 }
 // iOS'ta ses ancak bir dokunuşun içinde başlatılmış bir konuşmadan sonra açılır.
 // Ses gerçekten bir kez çalana kadar her dokunuşta sessiz bir konuşmayla kilidi açmayı deniyoruz.
@@ -589,6 +618,34 @@ if (canShareScreen) {
 }
 $("#scanBtn").addEventListener("click", () => scanning ? stopScan() : startScan("cam"));
 $("#screenBtn").addEventListener("click", () => startScan("screen"));
+/* Ses butonları: yazısı değiştirilebilen, basınca okunan sözler (cihazda saklanır) */
+let soundEditing = false;
+function renderSounds() {
+  const list = $("#soundList");
+  list.classList.toggle("editing", soundEditing);
+  $("#soundEdit").textContent = soundEditing ? "Bitti" : "Düzenle";
+  list.replaceChildren(...S.sounds.map((text, i) => {
+    if (!soundEditing) return el("button", { class: "sbtn", type: "button", onclick: () => sayUser(text) }, text);
+    const inp = el("input", { type: "text", maxlength: 200, "aria-label": "Buton yazısı" });
+    inp.value = text;
+    inp.addEventListener("input", () => { S.sounds[i] = inp.value; saveS(); });
+    return el("div", { class: "srow" }, inp,
+      el("button", { type: "button", "aria-label": "Butonu sil", onclick: () => { S.sounds.splice(i, 1); saveS(); renderSounds(); } }, "✕"));
+  }));
+}
+$("#soundEdit").addEventListener("click", () => {
+  soundEditing = !soundEditing;
+  if (!soundEditing) { S.sounds = S.sounds.map(t => t.trim()).filter(Boolean); saveS(); }
+  renderSounds();
+});
+$("#soundForm").addEventListener("submit", e => { e.preventDefault(); sayUser($("#soundText").value); });
+$("#soundAdd").addEventListener("click", () => {
+  const t = $("#soundText").value.trim();
+  if (!t) { $("#soundText").focus(); return; }
+  S.sounds.push(t); saveS(); $("#soundText").value = ""; renderSounds();
+});
+S.sounds = S.sounds.filter(t => t.trim());
+renderSounds();
 $("#repeatBtn").addEventListener("click", () => { if (lastSpoken) say(answerSpeech(lastSpoken)); });
 
 /* ================= SINAV ================= */
