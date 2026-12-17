@@ -89,7 +89,7 @@ input[type=search] { width: 100%; margin-bottom: 8px; }
 /* Tarama */
 .stage { position: relative; background: #000; border-radius: 18px; overflow: hidden; height: 42vh; min-height: 220px; }
 .stage video { width: 100%; height: 100%; object-fit: cover; display: block; }
-#bigAnswer { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,.74); border-radius: 16px; padding: 8px 16px;
+#bigAnswer { position: absolute; z-index: 1; top: 10px; right: 10px; background: rgba(0,0,0,.74); border-radius: 16px; padding: 8px 16px;
   font-size: 40px; font-weight: 800; color: #facc15; min-width: 84px; text-align: center; line-height: 1.1; }
 #bigAnswer.flash { animation: flash .6s; }
 @keyframes flash { from { transform: scale(1.3); color: #fff; } to { transform: scale(1); } }
@@ -144,13 +144,27 @@ input[type=search] { width: 100%; margin-bottom: 8px; }
   #sounds { position: absolute; left: calc(100% + 24px); top: 0; width: 210px; margin: 0; max-height: calc(100vh - 220px); overflow: auto; }
   #soundList { grid-template-columns: minmax(0, 1fr); }
 }
+/* En yakın sorular: her zaman listelenir, dokununca o soru seçilir */
+.near { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 12px; }
+.nrow { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; text-align: left;
+  padding: 6px 8px 6px 6px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card2); font-size: 14px; line-height: 1.3; }
+.nrow.sel { border-color: #22c55e; background: #10301f; }
+.nrow img, .nrow .nimg { display: grid; place-items: center; width: 64px; height: 46px; object-fit: cover; border-radius: 8px; background: #000;
+  color: var(--mut); font-size: 11px; text-align: center; }
+.nrow small { display: block; margin-top: 2px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nrow mark { background: none; color: #facc15; font-weight: 700; }
+.nrow .ans { min-width: 34px; text-align: center; font-weight: 800; padding: 5px 9px; border-radius: 9px; background: #166534; color: #fff; }
+.nrow .ans.no { background: #991b1b; }
+.nrow .ans.pick { background: #334155; font-size: 12px; max-width: 72px; }
 .cands { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.cand { position: relative; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #000; padding: 0; }
+.cand { display: flex; flex-direction: column; position: relative; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #000; padding: 0; }
 .cand img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
 .cand .tag { position: absolute; left: 6px; top: 6px; font-size: 11px; background: rgba(0,0,0,.7); color: #fff; padding: 2px 6px; border-radius: 6px; }
 .cand .ans { position: absolute; right: 6px; bottom: 6px; font-weight: 800; font-size: 16px; padding: 4px 10px; border-radius: 10px;
   background: #166534; color: #fff; }
 .cand .ans.no { background: #991b1b; }
+.cand .copt { padding: 8px 10px 44px; font-size: 14px; line-height: 1.35; text-align: left; color: #e5e9f0; }
+.cand .copt:first-child { padding-top: 34px; }
 .cand .noimg { aspect-ratio: 16 / 10; display: grid; place-items: center; color: var(--mut); font-size: 12px; padding: 8px; text-align: center; }
 h3 { font-size: 15px; margin: 4px 2px 10px; }
 

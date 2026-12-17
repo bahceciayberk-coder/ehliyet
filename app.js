@@ -356,18 +356,21 @@ $("#fSearch").addEventListener("input", () => { clearTimeout(searchT); searchT =
 /* ================= TARA (kamera + yazı tanıma) ================= */
 let IX = null;
 function buildIndex() {
-  const docs = [], inv = new Map(), df = new Map();
+  const docs = [], inv = new Map(), df = new Map(), byKey = new Map();
   for (const q of Q) {
     const texts = [[q.q, ...(q.o || [])].join(" ")];
     if (q.q0) texts.push([q.q0, ...(q.o0 || [])].join(" "));   // resmi (hatalı) çeviri de ekranda görünebilir
     if (q.pl) texts.push(q.pl);
+    if (q.o) texts.push(q.q);   // alan sadece soru cümlesine çizildiyse şıklar okunmaz
     for (const t of texts) {
       const toks = [...tokens(t)];
       if (toks.length < 2) continue;
-      const d = docs.length;
-      docs.push({ qid: q.id, toks, key: toks.slice().sort().join(" ") });
+      const d = docs.length, key = toks.slice().sort().join(" "), part = !!q.o && t === q.q;
+      docs.push({ qid: q.id, toks, key, part, pl: t === q.pl });
+      if (!byKey.has(key)) byKey.set(key, new Set());
+      byKey.get(key).add(q.id);
       for (const w of toks) {
-        df.set(w, (df.get(w) || 0) + 1);
+        if (!part) df.set(w, (df.get(w) || 0) + 1);
         let a = inv.get(w); if (!a) inv.set(w, a = []); a.push(d);
       }
     }
@@ -375,9 +378,10 @@ function buildIndex() {
   const N = docs.length, idf = new Map();
   for (const [w, n] of df) idf.set(w, Math.log(1 + N / n));   // nadir kelimeler daha değerli
   for (const d of docs) d.total = d.toks.reduce((s, w) => s + idf.get(w), 0);
-  IX = { docs, inv, idf };
+  IX = { docs, inv, idf, byKey };
 }
-// Okunan yazıya en çok benzeyen soruyu bulur. Yazısı birebir aynı olan sorular birlikte döner.
+// Okunan yazıya en çok benzeyen soruyu ve ona en yakın diğer soruları (near) bulur.
+// Yazısı birebir aynı olan sorular birlikte döner.
 function matchText(text) {
   if (!IX) buildIndex();
   const sc = new Map(); let known = 0;
@@ -393,18 +397,26 @@ function matchText(text) {
     ranked.push({ d, f: 2 * p * r / (p + r), cov: r });
   }
   ranked.sort((a, b) => b.f - a.f);
-  const best = ranked[0], key = IX.docs[best.d].key;
-  const group = new Set(ranked.filter(r => IX.docs[r.d].key === key).map(r => IX.docs[r.d].qid));
-  const qs = [...group].map(id => byId.get(id)).sort((a, b) => a.id - b.id);
-  const answers = new Set(qs.map(q => q.ans));
+  const near = [], used = new Set();
+  for (const r of ranked) {
+    const doc = IX.docs[r.d];
+    if (used.has(doc.qid)) continue;
+    const ids = [...IX.byKey.get(doc.key)].filter(id => !used.has(id));
+    ids.forEach(id => used.add(id));
+    const qs = ids.map(id => byId.get(id)).sort((a, b) => a.id - b.id);
+    near.push({ qs, pl: doc.pl, ambiguous: new Set(qs.map(q => q.ans)).size > 1 });
+    if (near.length === 4) break;
+  }
+  const best = ranked[0], { qs, ambiguous } = near[0], group = new Set(qs.map(q => q.id)), top = IX.docs[best.d];
   let rival = 0;
   for (const r of ranked) {
-    const qid = IX.docs[r.d].qid;
+    const doc = IX.docs[r.d], qid = doc.qid;
     if (group.has(qid)) continue;
-    if (answers.size === 1 && byId.get(qid).ans === qs[0].ans) continue;   // aynı cevaplı benzer soru sorun değil
+    if (doc.part && !top.part && best.cov >= 0.75 && IX.byKey.get(doc.key).has(top.qid)) continue;   // aynı cümle, başka şıklar: şıklar okunduysa rakip değil
+    if (!ambiguous && byId.get(qid).ans === qs[0].ans) continue;   // aynı cevaplı benzer soru sorun değil
     rival = r.f; break;
   }
-  return { qs, cov: best.cov, f: best.f, margin: best.f - rival, ambiguous: answers.size > 1 };
+  return { qs, ambiguous, near, cov: best.cov, f: best.f, margin: best.f - rival };
 }
 
 let ocrWorker = null, ocrLangLoaded = "", scanning = false, camStream = null, wakeLock = null;
@@ -422,21 +434,36 @@ async function ensureOcr() {
   ocrWorker = await Tesseract.createWorker(S.ocr);
   ocrLangLoaded = S.ocr;
 }
-// Kameradan ya da paylaşılan ekrandan bir kare alır; alan seçildiyse sadece o kısmı keser.
+// Kameradan ya da paylaşılan ekrandan okunacak parçayı alır ve büyütür: alan seçildiyse o alan, seçilmediyse ekranda
+// görünen kısım. Ölçüm: alan seçiliyken 2 kat, tüm görüntüde ~1.3 kat yeterli; fazlası sadece yavaşlatıyor. Bulanık
+// görüntüde ise büyütmek zarar veriyor; bu yüzden kamerada okuma tutmadıkça bir büyütülmüş, bir küçültülmüş denenir.
+let shrink = false;
 function grabFrame() {
-  const v = $("#cam"), c = $("#grab");
-  const vw = v.videoWidth, vh = v.videoHeight;
-  const r = S.roi[scanSource] || { x: 0, y: 0, w: 1, h: 1 };
-  const sx = r.x * vw, sy = r.y * vh, sw = Math.max(8, r.w * vw), sh = Math.max(8, r.h * vh);
-  const screen = scanSource === "screen";
-  // Ekran yazısı küçükse büyüt (Tesseract ~20 px boyunda harfleri iyi okur), kamerada küçült (hız için).
-  const scale = Math.min(screen ? 2 : 1, (screen ? 2400 : 1400) / Math.max(sw, sh));
+  const v = $("#cam"), c = $("#grab"), screen = scanSource === "screen";
+  const r = S.roi[scanSource] || visibleRect();
+  const sx = r.x * v.videoWidth, sy = r.y * v.videoHeight, sw = Math.max(8, r.w * v.videoWidth), sh = Math.max(8, r.h * v.videoHeight);
+  const [maxZoom, maxW, maxPx] = screen ? [2, 2400, 3.3e6] : [shrink ? 0.75 : 2, 1920, 1.9e6];
+  const scale = Math.min(maxZoom, maxW / sw, Math.sqrt(maxPx / (sw * sh)));
   c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
   const ctx = c.getContext("2d", { willReadFrequently: true });
-  ctx.filter = screen ? "grayscale(1)" : "grayscale(1) contrast(1.35)";
+  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  ctx.filter = "none";
   return c;
+}
+// Görüntünün ekranda görünen kısmı (kamera önizlemesi üstten ve alttan ya da yanlardan kırpılır).
+function visibleRect() {
+  const v = $("#cam"), b = videoBox();
+  if (!v.clientWidth) return { x: 0, y: 0, w: 1, h: 1 };
+  const x = Math.max(0, -b.ox / (b.vw * b.s)), y = Math.max(0, -b.oy / (b.vh * b.s));
+  return { x, y, w: 1 - 2 * x, h: 1 - 2 * y };
+}
+// Yazı tanıyıcıya PNG yerine ham gri görüntü (PGM) verilir; sıkıştırma beklenmediği için daha hızlıdır.
+function grayImage(c) {
+  const w = c.width, h = c.height, d = c.getContext("2d").getImageData(0, 0, w, h).data;
+  const head = new TextEncoder().encode(`P5\n${w} ${h}\n255\n`), out = new Uint8Array(head.length + w * h);
+  out.set(head);
+  for (let i = 0, p = head.length; p < out.length; i += 4) out[p++] = (d[i] * 77 + d[i + 1] * 151 + d[i + 2] * 28) >> 8;
+  return new Blob([out]);
 }
 
 /* Okunacak alanı seçme: önizlemenin üstünde parmakla/fareyle dikdörtgen çizilir. */
@@ -483,7 +510,7 @@ function drawRoi() {
     setSelecting(false);
     S.roi[scanSource] = r.w > 0.03 && r.h > 0.02 ? r : null;
     saveS(); drawRoi(); lastKey = "";
-    setScanStatus(S.roi[scanSource] ? "Sadece seçilen alan okunuyor." : "Tüm görüntü okunuyor.");
+    setScanStatus(S.roi[scanSource] ? "Sadece seçilen alan okunuyor, büyütülerek." : "Tüm görüntü okunuyor.");
   });
   $("#roiBtn").addEventListener("click", () => setSelecting(!roiSelecting));
   $("#roiClear").addEventListener("click", () => { S.roi[scanSource] = null; saveS(); drawRoi(); lastKey = ""; setScanStatus("Tüm görüntü okunuyor."); });
@@ -493,45 +520,107 @@ function flashBig(text) {
   const b = $("#bigAnswer"); b.textContent = text;
   b.classList.remove("flash"); void b.offsetWidth; b.classList.add("flash");
 }
-function showScanQuestion(q) {
+/* Tarama sonucu. groups: en yakın sorular (yazısı aynı olanlar tek satır), sel: seçili satır (-1: emin değil),
+   q: gösterilen soru (yazısı aynı, cevabı farklı sorularda resim seçilene kadar null), picked: insan dokunarak seçti */
+let result = null, strayReads = 0, rivalKey = "", unsure = [];   // unsure: art arda emin olunamayan okumalar
+const NEAR_MIN = 0.33;   // ölçüm: alakasız yazılar (menü, haber, klavye) en çok 0.31 alıyor
+
+function showResult() {
+  const { groups, sel, q } = result, g = groups[sel], askPicture = g && !q;
   lastSpoken = q;
-  flashBig(q.t === "yn" ? ansLabel(q).toUpperCase() : q.ans);
-  const box = $("#scanResult");
-  box.replaceChildren(cardEl(q, { reveal: true }));
-  say(answerSpeech(q));
+  flashBig(q ? (q.t === "yn" ? ansLabel(q).toUpperCase() : q.ans) : "?");
+  const list = title => [el("h3", {}, title),   // resim seçtirilirken o satır listede tekrarlanmaz
+    el("div", { class: "near" }, groups.map((x, i) => askPicture && i === sel ? null : nearRow(x, i)))];
+  $("#scanResult").replaceChildren(...(
+    !g ? list("Emin değilim, doğrusuna dokun:")
+    : askPicture ? [el("h3", {}, g.qs[0].o ? `Aynı cümleyle ${g.qs.length} soru var. Şıkları da göster ya da ekrandaki şıkka dokun:`
+        : `Bu yazıyla ${g.qs.length} soru var — ekrandaki resme benzeyene dokun:`), pictureGrid(g.qs),
+        ...list("Soru bunlardan biri değilse:")]
+    : [...list("Soru yanlışsa doğrusuna dokun:"), cardEl(q, { reveal: true })]));
+  if (q) say(answerSpeech(q));
+  else if (askPicture) say([{ text: g.qs[0].o ? "Birden fazla soru var, şıkları da göster." : "Birden fazla soru var, resme bak.", lang: "tr" }]);
 }
-function showCandidates(qs) {
-  lastSpoken = null;
-  flashBig("?");
-  const box = $("#scanResult");
-  const grid = el("div", { class: "cands" });
-  for (const q of qs) {
+function pickResult(sel, q) {
+  Object.assign(result, { sel, q, picked: true });
+  showResult();
+}
+function nearRow(g, i) {
+  const selected = i === result.sel, q = selected && result.q || g.qs[0], t = thumbUrl(q);
+  const text = x => x.pl ? x.qs[0].pl : x.qs[0].q, other = result.groups[i ? 0 : 1];
+  return el("button", { class: "nrow" + (selected ? " sel" : ""), type: "button",
+      onclick: () => pickResult(i, g.ambiguous ? null : q) },
+    t ? el("img", { src: t, alt: "" }) : el("span", { class: "nimg" }, "Görsel yok"),
+    el("span", { class: "ntext" }, diffText(text(g), other ? text(other) : ""),
+      q.t === "abc" && !g.ambiguous ? el("small", {}, `${q.ans}. ${q.o["ABC".indexOf(q.ans)]}`) : null),
+    g.ambiguous ? el("span", { class: "ans pick" }, g.qs[0].o ? "Şıkka bak" : selected ? "Resmi değiştir" : "Resim seç") : el("span", { class: "ans" + (q.ans === "N" ? " no" : "") }, ansLabel(q)));
+}
+// Birbirine çok benzeyen sorularda farklı olan kelimeleri işaretler; sorular zaten bambaşkaysa işaretlemez.
+// Kelime sırasına bakar: "right of way … from the left" ile "right of way … from the right" farkı böyle bulunur.
+function diffText(text, other) {
+  const words = text.split(/\s+/), a = words.map(norm), b = other.split(/\s+/).map(norm), marked = new Set();
+  const same = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));   // ortak kelime sayısı (LCS)
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+    same[i][j] = a[i] === b[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+  for (let i = 0, j = 0; i < a.length;) {
+    if (j < b.length && a[i] === b[j]) { i++; j++; }
+    else if (j < b.length && same[i][j + 1] >= same[i + 1][j]) j++;
+    else marked.add(i++);
+  }
+  return marked.size > 5 ? text : words.flatMap((w, i) => [i ? " " : "", marked.has(i) ? el("mark", {}, w) : w]);
+}
+function pictureGrid(qs) {
+  return el("div", { class: "cands" }, qs.map(q => {
     const t = thumbUrl(q);
-    const b = el("button", { class: "cand" },
-      t ? el("img", { src: t, alt: "", loading: "lazy" }) : el("div", { class: "noimg" }, "Görsel yok"),
+    return el("button", { class: "cand", onclick: () => pickResult(result.sel, q) },
+      t ? el("img", { src: t, alt: "", loading: "lazy" }) : q.o ? null : el("div", { class: "noimg" }, "Görsel yok"),
+      q.o ? el("span", { class: "copt" }, q.o["ABC".indexOf(q.ans)]) : null,
       el("span", { class: "tag" }, "№ " + q.id),
       el("span", { class: "ans" + (q.ans === "N" ? " no" : "") }, ansLabel(q)));
-    b.addEventListener("click", () => showScanQuestion(q));
-    grid.append(b);
-  }
-  box.replaceChildren(el("h3", {}, `Bu yazıyla ${qs.length} soru var — ekrandaki resme benzeyene dokun:`), grid);
-  say([{ text: "Birden fazla soru var, resme bak.", lang: "tr" }]);
+  }));
 }
 function handleOcr(text, ms) {
   if (S.debug) $("#ocrText").textContent = text;
   const m = matchText(text);
   const pct = m ? Math.round(m.cov * 100) : 0;
   const sure = m && m.cov >= S.th / 100 && (m.margin >= 0.06 || (m.cov >= 0.9 && m.margin >= 0.03));
+  shrink = !sure && !shrink && scanSource === "cam";   // tuttuysa yine büyütülmüşe dön (küçük yazılı şıklar da okunsun)
   if (!sure) {
-    setScanStatus(`Taranıyor… ${(ms / 1000).toFixed(1)} sn` + (m ? ` · en yakın %${pct}` : ""));
+    unsure = [...unsure.slice(-1), m || { f: 0 }];
+    if (unsure.length < 2) return;   // önce diğer büyüklük de denensin
+    const top = unsure[0].f > unsure[1].f ? unsure[0] : unsure[1];
+    if (top.f >= NEAR_MIN) {
+      setScanStatus(`Taranıyor… ${(ms / 1000).toFixed(1)} sn · en yakın %${Math.round(top.cov * 100)}`);
+      offerNear(top);
+    } else setScanStatus(S.roi[scanSource] ? "Seçilen alanda soru okunamıyor." : scanSource === "screen" ? "Paylaşılan ekranda soru okunamıyor." : "Soru okunamıyor: yaklaş ve sabit tut.");
     return;
   }
+  unsure = [];
   setScanStatus(`Bulundu (%${pct} okundu) · ${(ms / 1000).toFixed(1)} sn`);
+  strayReads = 0;
   const key = m.qs.map(q => q.id).join(",");
-  if (key === lastKey) return;
-  lastKey = key;
-  if (m.ambiguous) showCandidates(m.qs);
-  else showScanQuestion(m.qs[0]);
+  if (key === lastKey) { rivalKey = ""; return; }
+  if (result && result.picked) {   // elle seçilen soruyu, aynı ekrana bakarken uygulama değiştirmesin
+    if (!lastKey && result.groups.some(g => g.qs.includes(m.qs[0]))) { lastKey = key; return; }
+    if (key !== rivalKey) { rivalKey = key; return; }   // başka soruya geçildiyse ikinci okumada değiştir
+  }
+  lastKey = key; rivalKey = "";
+  result = { groups: m.near, sel: 0, q: m.ambiguous ? null : m.qs[0], f: m.f };
+  showResult();
+}
+// Emin olunamayan okumada en yakın 3 soruyu önerir. Liste parmağın altında oynamasın diye ancak daha iyi bir okumada
+// ya da art arda 3 okuma ekrandakinden başka bir soruyu gösterince değişir.
+function offerNear(m) {
+  const groups = m.near.slice(0, 3);
+  if (result) {
+    const has = g => result.groups.some(x => x.qs[0] === g.qs[0]);
+    strayReads = has(groups[0]) ? 0 : strayReads + 1;
+    const better = result.sel < 0 && m.f > result.f + 0.02;
+    if (better && groups.every(has)) { result.f = m.f; return; }
+    if (!better && strayReads < 2) return;
+  }
+  strayReads = 0; lastKey = ""; rivalKey = "";
+  result = { groups, sel: -1, q: null, f: m.f };
+  showResult();
 }
 async function scanLoop() {
   const v = $("#cam");
@@ -539,7 +628,7 @@ async function scanLoop() {
     if (v.readyState >= 2 && v.videoWidth) {
       const t0 = performance.now();
       try {
-        const { data } = await ocrWorker.recognize(grabFrame());
+        const { data } = await ocrWorker.recognize(grayImage(grabFrame()));
         if (!scanning) break;
         handleOcr(data.text || "", performance.now() - t0);
       } catch (e) { setScanStatus("Okuma hatası: " + e.message); await sleep(800); }
@@ -578,7 +667,8 @@ async function startScan(source = "cam") {
   const v = $("#cam"); v.srcObject = camStream;
   // Görüntü henüz gelmediyse play() uzun süre bekleyebilir; en fazla 1.5 sn bekle, tarama döngüsü kareyi kendisi bekler.
   await Promise.race([v.play().catch(() => {}), sleep(1500)]);
-  scanning = true; lastKey = "";
+  scanning = true; lastKey = ""; rivalKey = ""; strayReads = 0; unsure = []; shrink = false; result = null; lastSpoken = null;
+  $("#scanResult").replaceChildren(); $("#bigAnswer").textContent = "–";
   const stage = $(".stage");
   stage.classList.add("running");
   stage.classList.toggle("screen", source === "screen");
